@@ -5,10 +5,18 @@
 //! `report` are VibeBoot's face on it; `helper` runs the admin steps in a short-lived elevated
 //! copy of this exe, and `records` keeps its own admin-only records of the task switch-offs it
 //! made; `controller` ties it to the window, which only lays out and draws.
+//! `cli` is VibeBoot-cli.exe's (src/bin/vibeboot-cli.rs): the same scan and the journal for
+//! scripts and AI agents, read-only (`readonly`: the PC with its writes refused and its reads by
+//! name judged first), with the family's shared command-line files (`cli_core`, `cli_guard`,
+//! `cli_mask`).
 
 pub mod autostart;
 pub mod changes;
 pub mod check;
+pub mod cli;
+pub mod cli_core;
+pub mod cli_guard;
+pub mod cli_mask;
 pub mod controller;
 pub mod groups;
 pub mod helper;
@@ -16,6 +24,7 @@ pub mod host;
 pub mod launch;
 pub mod portable;
 pub mod prefs;
+pub mod readonly;
 pub mod records;
 pub mod report;
 pub mod trust;
