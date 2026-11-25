@@ -18,6 +18,7 @@ pub mod cli;
 pub mod cli_core;
 pub mod cli_guard;
 pub mod cli_mask;
+pub mod direct;
 pub mod controller;
 pub mod groups;
 pub mod helper;
@@ -27,6 +28,10 @@ pub mod portable;
 pub mod prefs;
 pub mod readonly;
 pub mod records;
+// Live checks only: VibeBoot-cli.exe's direct routes moved to a dev registry root and a scratch
+// Startup folder (VIBEBOOT_DEV_HKCU, VIBEBOOT_DEV_STARTUP). Never in a shipped build.
+#[cfg(feature = "dev-hooks")]
+pub mod seam;
 pub mod report;
 pub mod store_lock;
 pub mod trust;

@@ -2,13 +2,14 @@
 //! (contract 2, the same in every VibeWare app), a console program beside the window's exe
 //! (src/bin/vibeboot-cli.rs hands over here). Exactly one JSON document on stdout and an exit
 //! code; no window, dialog, elevation, release-list check or settings write, and no program
-//! started. It is a READER in this round: `list` is the window's scan (the four parts, the
-//! signers, "new since the last look", the Microsoft fold, the filters) and `history` the
-//! window's journal as it stands. Switching entries off or on, and Undo, stay in the window: the
-//! command line's writer waits for the family's cross-process store lock.
+//! started. `list` is the window's scan (the four parts, the signers, "new since the last look",
+//! the Microsoft fold, the filters) and `history` the window's journal as it stands; the WRITER
+//! (`plan`, `apply`, `undo`: src/cli/write.rs) switches this user's own entries off or on exactly
+//! as the window does, through the window's engine and journal, and nothing else.
 //!
 //! The PC is read only through `readonly::ReadOnly` (src/readonly.rs): its writes are refused
-//! before they reach the PC, and every read of a file or folder by its name is judged first, so a
+//! before they reach the PC (the writer's `direct::Direct` lets one batch's own switches through),
+//! and every read of a file or folder by its name is judged first, so a
 //! startup entry naming a share is reported (`not_opened`, `off_machine`), never opened, and a
 //! planted link is never followed. `list` has a hard deadline: what has not answered by then is
 //! said per place (`timed_out`), and the document is `partial` with what was read.
@@ -22,8 +23,9 @@
 //!
 //! It never runs the window's start-up housekeeping: journal.json and seen.json are read through
 //! the guard's capped reader and parsed here, never through the window's store (which sets a
-//! garbled file aside on its next save); a pending journal record is shown pending, never
-//! settled; no look is recorded, so "new" means new since the window's last look.
+//! garbled file aside on its next save); the readers show a pending journal record pending, never
+//! settled; no look is recorded, so "new" means new since the window's last look. The writer
+//! writes the journal only through `store_lock::update_locked` (F17).
 //!
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out` checked before any work, the panic
@@ -39,7 +41,7 @@ use crate::autostart::scan::{self, Part, TaskPart};
 use crate::autostart::seen::{Baseline, Seen};
 use crate::autostart::{DateFact, DateKind, Entry, FileState, Location, SignInfo, Signer, Switch, dates};
 use crate::changes::{self, Route};
-use crate::cli_core::{self as core, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
+use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
 use crate::cli_guard::{self as guard, Checked, Places, Protected};
 use crate::groups::{self, Facts, Group};
 use crate::portable::Setup;
@@ -137,7 +139,7 @@ const LIST: Cmd = Cmd {
     examples: &["list", "list --all --limit 500", "list --group tasks", "list --new", "list --recent --filter update", "list --filter discord --out list.json"],
     result: concat!(
         "summary (counts and VibeBoot's own words only), complete (every place answered and every signature was checked within the deadline), took_ms, tasks_view (this_account: the tasks this account can see; all: an elevated shell sees every task), first_look (true: the window has not looked at this PC before, so nothing is new yet), last_look (local RFC 3339 of the window's last look; null), counts { total, not_microsoft, unsigned, broken, missing, new, unread, not_opened (programs the command line did not open: off this PC, through a link, a placeholder), not_checked (signatures not checked by the deadline), matched (entries that pass the filters), microsoft_hidden (of those, from Microsoft and not listed without --all) }, ",
-        "sources [ { location (of location_values), group, state (of state_values), code (why it was not opened, of code_values; null), entries, error_code (the Windows error number when one was given, as 0x........; null) } ] (each of the 13 places once), entries [ { key (the entry's own key, as VibeBoot names it: location|name; masked as other text unless --private; never cleaned or cut: a character that shows as nothing is written as \\u{...}), key_masked, key_escaped, group, location, name, place, command (the command line's shape: program, option names, local paths, small numbers; every other value •••), command_cut (it was over 2048 characters and cut before masking), expanded (the same with its variables filled in, as its own shape; null when the same), ",
+        "list_id (this listing's id: plan takes the indexes below together with it, and refuses them once the entries are not exactly these any more), sources [ { location (of location_values), group, state (of state_values), code (why it was not opened, of code_values; null), entries, error_code (the Windows error number when one was given, as 0x........; null) } ] (each of the 13 places once), entries [ { key (the entry's own key, as VibeBoot names it: location|name; masked as other text unless --private; never cleaned or cut: a character that shows as nothing is written as \\u{...}), key_masked, key_escaped, index (n1, n2, ...: the entry's place among every entry read, by key; plan takes it with list_id, also for a masked key), group, location, name, place, command (the command line's shape: program, option names, local paths, small numbers; every other value •••), command_cut (it was over 2048 characters and cut before masking), expanded (the same with its variables filled in, as its own shape; null when the same), ",
         "target (the program or script file, as the masker shows a program), file (of file_values), file_code (why it was not opened, of code_values; null), signer { kind (of signer_values: not_opened, the command line did not open its file; not_checked, not checked by the deadline), name (who signed it; null) }, company (the version information's CompanyName: says it is from, unverified), publisher (the window's publisher column, in VibeBoot's words or the signer's name), flags { script, hidden, inline, through }, through { kind (of through_values), file (the file or address handed on, only as the command line's shape shows that very token; null), program (the Windows program's file name, only as the shape shows it; null) } (null: its signer speaks for what runs), switch { state (of switch_values), route (of route_values: direct, the window switches it without administrator rights; needs_admin; none), why (of why_values when route is none; null), off_only (it can be switched off, not on) }, ",
         "added { at, kind (of date_values), weak (only a key's last change: the entry may be older) } (null), dates [ { kind, at } ], new (null when seen.json could not be read), account, task { state, last_run, last_result, when, run_level, author, own (runs as this account without the highest privileges), actions } (null), service { name, start, delayed, state } (null), notes [ of notes_values ] (what the scanner noted about it, as codes), unread [ of notes_values ] (what could not be read about it; null) } ], entries_total, more, masked_command_lines, unreadable [ of unreadable_values ], withheld [ of withheld_values ]. When the deadline came first: error partial (state deadline) with this same result and the places that did not answer in error.items."
     ),
@@ -165,18 +167,101 @@ const LIST: Cmd = Cmd {
     ..Cmd::EMPTY
 };
 
+/// Who made a journal record's batch.
+const BY_VALUES: &[&str] = &["command_line", "window"];
+
 const HISTORY: Cmd = Cmd {
     name: "history",
-    purpose: "What the window switched on this PC before (its Journal), newest first: each change, when, how it ended, and whether the window can still undo it. Only reads; never settles, prunes or changes a record.",
+    purpose: "What VibeBoot switched on this PC before (the window's Journal, the command line's batches in it), newest first: each change, when, how it ended, and whether it can still be undone. Only reads; never settles, prunes or changes a record.",
     options: &[core::limit(1, HISTORY_MAX, HISTORY_LIMIT, "How many records are listed, newest first."), core::private("Also give the names of this PC's accounts and profile folders where an entry's name or key holds them.")],
     examples: &["history", "history --limit 10"],
-    result: "summary (counts only), found (false: there is no journal yet), usable (false: journal.json is there but could not be read or parsed; it is reported, never repaired: the window keeps it aside on its next save), records [ { id, batch (the window session that made it, as stored), time (local RFC 3339), name, key, key_masked, key_escaped, location, group, from, to (of data_values), status (of status_values), why (of why_values; null unless failed or refused), error_code (the Windows error number its reason gave, as 0x........; null), settled (how the window settled a change left pending, of settled_values; null), undo_of (the id of the record it undid; null), undone (true: undone since), can_undo (true: the window's Undo can still put it back), why_not (of why_not_values; null when it can be undone), undo_needs_admin (true: its Undo goes through the window's administrator prompt; null when that depends on the task) } ], records_total, more, records_elsewhere (records of other PCs this copy was used on: counted, never listed), withheld [ of withheld_values ]. A record still pending is shown pending: only the window settles it.",
-    values: &[("status", RECORD_STATUS_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("why", WHY_VALUES), ("settled", SETTLED_VALUES), ("why_not", WHY_NOT_VALUES), ("withheld", HISTORY_WITHHELD)],
+    result: "summary (counts only), found (false: there is no journal yet), usable (false: journal.json is there but could not be read or parsed; it is reported, never repaired: the window keeps it aside on its next save), records [ { id, batch (the window session or command-line batch that made it, as stored: the command line's start with cli-), by (of by_values: command_line, a batch of VibeBoot-cli.exe; window), time (local RFC 3339), name, key, key_masked, key_escaped, location, group, from, to (of data_values), status (of status_values), interrupted (true: pending, and the program that wrote it has ended, so it was cut short: the next apply, undo or plan, or the window, settles it by what is there), why (of why_values; null unless failed or refused), error_code (the Windows error number its reason gave, as 0x........; null), settled (how a change left pending was settled, of settled_values; null), undo_of (the id of the record it undid; null), undone (true: undone since), can_undo (true: an Undo can still put it back), why_not (of why_not_values; null when it can be undone), undo_needs_admin (true: its Undo goes through the window's administrator prompt, so undo leaves it to the window; null when that depends on the task being this user's own) } ], records_total, batches [ { id, by, time (its newest record's), records, done, can_undo (records undo can still take back) } ] (newest first), batches_total, more, interrupted (records cut short, as above), records_elsewhere (records of other PCs this copy was used on: counted, never listed), withheld [ of withheld_values ]. A record still pending is shown pending: history never settles one.",
+    values: &[("status", RECORD_STATUS_VALUES), ("by", BY_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("why", WHY_VALUES), ("settled", SETTLED_VALUES), ("why_not", WHY_NOT_VALUES), ("withheld", HISTORY_WITHHELD)],
+    ..Cmd::EMPTY
+};
+
+/// What a planned row comes to (`plan`), and what an applied or undone row came to.
+const ROW_VALUES: &[&str] = &["change", "already", "needs_admin", "needs_window", "not_found", "refused"];
+const DONE_VALUES: &[&str] = &["done", "not_done", "unchanged"];
+/// Why a row is not a change, or was not done, as codes: the window's reasons for no switch, the
+/// switching-on rule's (F21, needs_window: no_record, VibeBoot never switched it off here;
+/// not_as_left, it changed since that switch-off; not_undoable, the journal's rule says no;
+/// unsound, the record names another entry; journal_unreadable; shared_journal, a portable copy's
+/// journal shared by accounts), the binding's (changed, gone), the switch's own.
+const ITEM_WHY_VALUES: &[&str] = &[
+    "already", "needs_admin", "runs_once", "policy", "driver", "windows_own", "unreadable", "unknown_form", "checking", "signer_unknown", "off_only", "not_switched", "no_switch", "not_found", "masked", "duplicate", "timed_out", "not_read_in_time", "gone", "changed",
+    "no_record", "not_as_left", "not_undoable", "unsound", "journal_unreadable", "shared_journal", "changed_elsewhere", "not_made", "not_noted", "no_trigger", "not_allowed", "did_not_read_back", "journal", "other",
+];
+/// What switching an entry on rests on (F21): only undoing VibeBoot's own journaled switch-off.
+const BASIS_VALUES: &[&str] = &["undo"];
+
+const PLAN: Cmd = Cmd {
+    name: "plan",
+    purpose: "Plan switching entries off or on exactly as the window's switch does (Task Manager's way: Windows' own StartupApproved switch for Run values and Startup-folder files, a task's Enabled flag), and save the plan for apply. Changes nothing. Only this user's own entries are switched from the command line (this user's Run key, this user's Startup folder, this user's own logon tasks); the rest is planned as needs_admin and never done here.",
+    args: &[
+        Arg { name: "direction", ty: Type::Words(&["off", "on"]), required: true, many: false, meaning: "off (the safe direction: the window's own switch puts it back) or on (only to switch back on what VibeBoot itself switched off: anything else is needs_window, switched on in VibeBoot's window)." },
+        Arg {
+            name: "key",
+            ty: Type::Text("key or index"),
+            required: true,
+            many: true,
+            meaning: "1 to 64 entries, each by its key exactly as list printed it (key; with a character that shows as nothing written \\u{...} as list writes it), or by its index as list printed it (n1, n2, ...) together with --list. A key list masked (an account's name in it) is taken only by its index.",
+        },
+    ],
+    options: &[
+        Opt::value("--list", Type::Text("list id"), Def::None, "The list_id of the list whose indexes are given: the plan reads the entries afresh and is refused (changed, state list_changed) when they are not exactly that list's any more. Needed for indexes."),
+        core::private("Also give the names of this PC's accounts and profile folders where an entry's name or key holds them (as list --private)."),
+    ],
+    examples: &["plan off RunUser|Steam", "plan off n3 n7 --list 3fa29c01d2e4b5a6", "plan on RunUser|Steam"],
+    result: concat!(
+        "summary, settled (pending records of programs that ended, settled first), plan { id (for apply), file, made, expires (local RFC 3339: a plan is applied at most once, before then), direction, ready (every row is a change; advice only: apply checks everything again), counts { change, already, needs_admin, needs_window, not_found, refused }, ",
+        "items [ { index (as given; null), key, key_masked, key_escaped, name, location, group, from, to (of data_values; null), result (of result_values: change, it will be switched; already; needs_admin, it needs administrator rights and is never switched from the command line; needs_window, switching it on is the window's; not_found; refused, it has no switch), why (of why_values; null for a change), basis (of basis_values, for a change that switches on; null), undo_of (the journal record a switch-on undoes; null) } ] (at most 64) }, withheld. ",
+        "The plan file holds what apply needs (the exact keys and, per row, the state seen: a Run value's type and data, the StartupApproved value, a Startup file's identity, size and time, a task's Enabled flag and a hash of its definition) and stays in VibeBoot's own plans folder. When the reading stopped at its deadline: error partial (state deadline) with this same result."
+    ),
+    notes: &[
+        "A plan reads the PC as list does (seconds; at most 100 s). It switches nothing and changes no journal; only apply does.",
+        "The command line switches entries off, and switches back on only what VibeBoot itself switched off: the undo of VibeBoot's own journaled switch-off of that very entry, made on this PC, while the entry is still exactly as that switch-off left it (basis undo). Anything else is switched on in VibeBoot's window (needs_window), however it is signed: a switch-on is how something unwanted comes back, and a signature says nothing of what a signed program is told to run.",
+        "A plan first settles journal records a killed VibeBoot program left pending (by what is there now), so a switch-on is judged on the settled journal; it changes nothing else.",
+    ],
+    values: &[("result", ROW_VALUES), ("why", ITEM_WHY_VALUES), ("basis", BASIS_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("location", LOCATION_VALUES), ("group", GROUP_VALUES), ("withheld", HISTORY_WITHHELD)],
+    ..Cmd::EMPTY
+};
+
+const APPLY: Cmd = Cmd {
+    name: "apply",
+    purpose: "Make a plan's changes, once: each row read afresh and switched only when it is exactly as the plan saw it, journaled first in the window's journal so the window's Undo and this undo both take it back.",
+    args: &[Arg { name: "plan", ty: Type::Text("plan id"), required: true, many: false, meaning: "The id plan printed (16 hex digits)." }],
+    options: &[core::private("Also give the names of this PC's accounts and profile folders where an entry's name or key holds them.")],
+    examples: &["apply 0019ab3c4d5e6f71"],
+    result: concat!(
+        "summary (what was switched first, then what was not, then what changed nothing), applied { plan, batch (the id undo takes), counts { done, not_done (planned changes not made), unchanged (rows that were no change: already so, not found, needs_admin, needs_window) }, items [ { key, key_masked, key_escaped, name, location, from, to, result (of result_values), why (of why_values; null when done), record (its journal record's id; null when nothing was journaled) } ] (at most 64; name, place and switch from the fresh reading, never from the plan file) }, settled (pending journal records of programs that ended, settled first by looking at what is there now), withheld. ",
+        "Every row is read afresh and planned again by the same rules: one whose state is not exactly what the plan saw (its value, its switch, its file, its task, its definition) or whose rule now says otherwise is not done (changed, or the rule's word); rows are independent. error partial (exit 1, result kept) when some planned changes were made and some not (rows that were no change do not count), or when the outcomes could not be written to the journal (state outcome_unwritten: the records stay pending and the next apply, undo or the window settles them by what is there). ",
+        "Nothing done: error changed (every row changed since the plan) or refused (state needs_admin, needs_window or not_done), with the result. Refused before anything (error.state): expired, done (applied already: a plan is applied once; its batch in detail), other_pc, other_account, plan_damaged, plans_folder, journal_damaged (the window repairs it), journal_unwritable (the journal could not take the pending records: a read-only folder, say), profile_off_pc; busy while the journal is held by the window or another VibeBoot program for 5 s (nothing changed), or (state running) while another apply of the same plan runs."
+    ),
+    notes: &["The journal record of each change is on disk before the change is made (the window's journal, under the lock the window takes too); a change whose record cannot be written first is not made. A command killed half way leaves pending records naming it; the next apply or undo, or the window, settles them honestly by what is there, and history lists them meanwhile."],
+    values: &[("result", DONE_VALUES), ("why", ITEM_WHY_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("location", LOCATION_VALUES), ("withheld", HISTORY_WITHHELD)],
+    ..Cmd::EMPTY
+};
+
+const UNDO: Cmd = Cmd {
+    name: "undo",
+    purpose: "Take back a batch of changes (the command line's apply or undo, or a window session's), or one record, as the window's Journal Undo does: each puts back what was there, only while the entry still holds exactly what VibeBoot wrote.",
+    args: &[Arg { name: "batch", ty: Type::Text("batch id"), required: false, many: false, meaning: "A batch id (apply's batch, or a batch history lists: the command line's start with cli-)." }],
+    options: &[Opt::value("--record", Type::Text("record id"), Def::None, "One journal record's id instead of a batch (history's id)."), core::private("Also give the names of this PC's accounts and profile folders where an entry's name or key holds them.")],
+    examples: &["undo cli-6ad91c40-0a1b2c3d", "undo --record cli-6ad91c40-0a1b2c3d-01"],
+    result: concat!(
+        "summary, undo { of (the batch or record taken back), batch (this undo's own batch id), counts { done, not_done, unchanged }, items [ { record (the record taken back), key, key_masked, key_escaped, name, location, from, to, result (of result_values), why (of why_values; null when done), undo_record (this undo's journal record; null) } ] (at most 64), left_alone [ { record, why_not (of why_not_values) } ] (records of the batch that cannot be undone: not done, undone already, an undo) }, settled, withheld. ",
+        "Records a killed VibeBoot program left pending are settled first (by what is there), so a batch cut short can be undone at once. Only this user's own entries are put back from the command line; a record of an entry under HKLM, a service, or a task that is not this user's own (by its principal's SID) is not done (needs_admin: the window's Undo asks for the rights); a record whose key is not its own entry's is not done (unsound). Journaled first, as apply. error partial when some were undone and some not; changed when none could be (each changed since). Refused (error.state): not_undoable (--record: its reason in items), too_many (over 64 records: undo them by --record), journal_damaged, journal_unwritable, profile_off_pc; not_found when no such batch or record is in this PC's journal; busy as apply."
+    ),
+    values: &[("result", DONE_VALUES), ("why", ITEM_WHY_VALUES), ("why_not", WHY_NOT_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("location", LOCATION_VALUES), ("withheld", HISTORY_WITHHELD)],
+    one_of: &[&["batch", "--record"]],
     ..Cmd::EMPTY
 };
 
 /// Every `error.state` word VibeBoot can say beyond core's.
-const STATES: &[&str] = &["deadline", PROFILE_OFF_PC];
+const STATES: &[&str] = &[
+    "deadline", PROFILE_OFF_PC, "list_changed", "expired", "done", "running", "other_pc", "other_account", "plan_damaged", "plans_folder", "journal_damaged", "journal_unwritable", "outcome_unwritten", "too_many", "not_undoable", "needs_admin", "needs_window", "not_done",
+];
 
 /// VibeBoot's command line as `cli_core` takes it.
 pub static APP: core::App = core::App {
@@ -184,14 +269,14 @@ pub static APP: core::App = core::App {
     title: "VibeBoot",
     exe: "VibeBoot-cli.exe",
     version: crate::VERSION,
-    purpose: "Everything that starts with this PC, from every place Windows starts things from, with who signed each, when it came and whether it is new; and the window's journal of changes. It only reads: it switches nothing off or on (that, and Undo, stay in VibeBoot's window for now), and it judges no entry harmful or safe.",
+    purpose: "Everything that starts with this PC, from every place Windows starts things from, with who signed each, when it came and whether it is new; the window's journal of changes; and this user's own entries switched off or on (plan, apply, undo) exactly as the window switches them, journaled with an undo. It judges no entry harmful or safe.",
     internal: INTERNAL,
     servers: "with no drive letter mapped to it",
-    commands: &[LIST, HISTORY, core::HELP, core::VERSION],
+    commands: &[LIST, PLAN, APPLY, UNDO, HISTORY, core::HELP, core::VERSION],
     states: STATES,
     notes: &[
-        "What it does not do: it does not switch any entry off or on, and it undoes nothing: switching entries off or on, Undo and the Full scan of every scheduled task are done in VibeBoot's window for now. It does not judge whether an entry is harmful (it says who signed what; it is no antivirus and looks inside no file), and it never deletes anything.",
-        "Read-only: it changes nothing on the PC but the --out file. It never opens a window, a dialog or a browser, never asks for administrator rights, never starts a program, never changes the window's settings, journal or seen list (it reads them, never settling, pruning or recording anything), and never checks for updates.",
+        "What it does not do: it switches only this user's own entries (this user's Run key, this user's Startup folder, this user's own logon tasks), off freely, and back on only what VibeBoot itself switched off (anything else is switched on in the window); entries under HKLM, the common Startup folder, other tasks, services and drivers are planned as needs_admin and switched in VibeBoot's window only, as is the Full scan of every scheduled task. It never asks for administrator rights, also when started from an elevated shell (it still switches only this user's own entries then). It does not judge whether an entry is harmful (it says who signed what; it is no antivirus and looks inside no file), and it never deletes anything: a switch is Windows' own on/off value, never the entry.",
+        "What it changes: list, history and plan change nothing on the PC but the --out file (plan saves its plan in VibeBoot's own plans folder). apply and undo change exactly the switches their batch names (a StartupApproved value under HKCU, this user's own task's Enabled flag) and write the window's journal (under the lock the window takes too, each record on disk before its change). It never opens a window, a dialog or a browser, never starts a program, never changes the window's settings or seen list, never records a look, never prunes the journal, and never checks for updates.",
         "Network: its own reads contact no other machine. A startup entry, shortcut or program on a share, a WebDAV path, a mapped network drive or a device path is reported (file not_opened, code off_machine) and never opened, looked at or version-read, so no server learns of the listing; a startup folder Windows keeps on a share is not read (its source says not_opened). A path through a link (a symbolic link, a junction, a mount point), through a folder it may not look at, to a cloud placeholder, or with a name ending in a dot or a space is not opened either (code link, unknown_folder, online_only, odd_name). Signatures are checked by Windows (WinVerifyTrust): revocation lists and missing certificates come from Windows' cache only; Windows' own automatic root-certificate update is not switched off and may contact ctldl.windowsupdate.com while a signature is checked. Every folder of this user's settings is named without Windows checking that it is there, so a profile kept on a server is never opened: with VibeBoot's own data folder there, list and history answer profile_off_pc, and an --out inside its own folders is refused (own_folder).",
         "Command lines (Run values, shortcuts, task actions, service paths) come only as their shape: the program, option names, local paths and short numbers; every other value is hidden (•••, the same mark whatever its length), also with --private. What a COM handler loads (a scriptlet address, an assembly), what a Windows program is handed (through: its file only where the shape shows that very token) and the scanner's notes come as codes, never as text. No password, token or key is read for output.",
         "Personal data: without --private it withholds the profile folder's name in paths (C:\\Users\\•••\\..., any case, after \\\\?\\ or a share's c$, with either slash), this account's name and the profile folders Windows lists as whole words in any other text (an entry, a task or a key named after the account), accounts that are no well-known ones (SYSTEM, LOCAL SERVICE and the like stay), and task authors written as accounts (DOMAIN\\user); withheld lists them. It cannot withhold a name some program wrote in a form it does not know.",
@@ -235,14 +320,42 @@ pub struct Services {
     pub cwd: PathBuf,
     /// `list`'s hard deadline (`DEADLINE_MS`; the tests' shorter).
     pub deadline_ms: u64,
+    /// The PC the writer changes (`apply`, `undo`): the read-only one with exactly one batch's
+    /// direct switches let through (`direct::Direct`, `direct::system()`; the tests' scripted PC
+    /// behind the same wrapper).
+    pub direct: Box<dyn Fn(crate::direct::Allow) -> Arc<dyn Pc>>,
 }
+
+/// The real PCs: read-only for the readers, `direct::Direct` for the writer. In a dev-hooks build
+/// with VIBEBOOT_DEV_HKCU or VIBEBOOT_DEV_STARTUP set, both go through the dev seam
+/// (`seam::system`: this user's Run and StartupApproved keys under a dev registry root, a scratch
+/// Startup folder, no tasks); a dev-hooks build WITHOUT the seam lets the writer write nothing, so
+/// a live check can never switch a real entry by forgetting it.
+type Pcs = (Box<dyn Fn() -> Arc<dyn Pc>>, Box<dyn Fn(crate::direct::Allow) -> Arc<dyn Pc>>);
+
+fn real_pcs() -> Pcs {
+    #[cfg(feature = "dev-hooks")]
+    if let Some(seamed) = crate::seam::system() {
+        let seamed = Arc::new(seamed);
+        let reader = seamed.clone();
+        return (Box::new(move || reader.clone() as Arc<dyn Pc>), Box::new(move |a| Arc::new(crate::direct::Direct::new(seamed.clone(), a)) as Arc<dyn Pc>));
+    }
+    #[cfg(feature = "dev-hooks")]
+    let writes = |_: crate::direct::Allow| crate::direct::Allow::none();
+    #[cfg(not(feature = "dev-hooks"))]
+    let writes = |a: crate::direct::Allow| a;
+    (Box::new(|| Arc::new(crate::readonly::system())), Box::new(move |a| Arc::new(crate::direct::system(writes(a))) as Arc<dyn Pc>))
+}
+
 
 impl Services {
     /// The real services: this PC read-only, its clocks, these folders.
     pub fn system(setup: Setup) -> Services {
         let elevated = guard::elevation();
+        let (pc, direct) = real_pcs();
         Services {
-            pc: Box::new(|| Arc::new(crate::readonly::system())),
+            pc,
+            direct,
             profiles: Box::new(crate::readonly::profile_folders),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
@@ -420,6 +533,14 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 /// The document's text and the exit code for these arguments (`cli_core::execute`: everything
 /// `run` does but print): 0 did everything asked, 1 did not, 2 the line was wrong.
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
+    // Live checks only: the dev seam without a dev home would keep its plans and journal records
+    // in the REAL data folder while its changes go to the dev root: every command refuses.
+    #[cfg(feature = "dev-hooks")]
+    if crate::seam::without_home() {
+        let name = core::parse(&APP, args).ok().map(|p| p.name());
+        let f = Failure::new("refused", "This dev-hooks build has the dev seam set (VIBEBOOT_DEV_HKCU or VIBEBOOT_DEV_STARTUP) but no dev home (VIBEBOOT_DEV_HOME), so nothing was done.");
+        return (core::render::<()>(&APP, svc.elevated, name, None, Some(&f)), 1);
+    }
     // An own folder that is not on this PC (a profile kept on a server) is never opened: left out
     // of the folders the guard opens to protect, and an `--out` inside it refused by its text.
     let (here, off_pc) = own_folders(svc);
@@ -458,6 +579,9 @@ enum Line {
     Core,
     List(ListArgs),
     History { private: bool },
+    Plan(write::PlanArgs),
+    Apply { id: String, private: bool },
+    Undo { target: write::UndoTarget, private: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -505,6 +629,15 @@ fn line(p: &core::Parsed) -> Result<Line, Usage> {
             Line::List(ListArgs { all: p.flag("--all"), group: p.word("--group").and_then(group_of), new: p.flag("--new"), recent: p.flag("--recent"), filter, private: p.flag("--private") })
         }
         "history" => Line::History { private: p.flag("--private") },
+        "plan" => Line::Plan(write::plan_args(p)?),
+        "apply" => {
+            let v = p.arg_str(0)?.unwrap_or_default();
+            if !write::is_plan_id(v) {
+                return Err(core::usage(&APP, Some("apply"), "apply takes the id plan printed (16 hex digits), not a path or anything else.", p.args.first().map(OsString::as_os_str)));
+            }
+            Line::Apply { id: v.to_string(), private: p.flag("--private") }
+        }
+        "undo" => Line::Undo { target: write::undo_target(p)?, private: p.flag("--private") },
         _ => Line::Core,
     })
 }
@@ -514,13 +647,16 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
     match l {
         // core answers help and version itself.
         Line::Core => Outcome { result: None, error: None },
-        // Both read the window's files in VibeBoot's own data folder (seen.json, journal.json):
-        // one that is not on this PC is refused before anything there is opened.
+        // Each reads the window's files in VibeBoot's own data folder (seen.json, journal.json,
+        // the plans): one that is not on this PC is refused before anything there is opened.
         l => match own_data_here(svc) {
             Err(f) => Outcome::fail(f),
             Ok(()) => match l {
                 Line::List(a) => list(&a, call, svc),
                 Line::History { private } => Outcome::ok(history(private, call, svc)),
+                Line::Plan(a) => write::plan_cmd(&a, svc),
+                Line::Apply { id, private } => write::apply_cmd(&id, private, svc),
+                Line::Undo { target, private } => write::undo_cmd(&target, private, svc),
                 Line::Core => Outcome { result: None, error: None },
             },
         },
@@ -1190,28 +1326,32 @@ fn switch_json(e: &Entry, f: &Facts, now_ft: u64) -> J {
     let (route, why): (&str, Option<&str>) = match changes::route(e, f, on, now_ft) {
         Route::Direct(_) => ("direct", None),
         Route::Admin(..) => ("needs_admin", None),
-        Route::Not(_) => (
-            "none",
-            Some(match e.location {
-                Location::RunOnceUser | Location::RunOnceMachine | Location::RunOnceMachine32 => "runs_once",
-                Location::PolicyRunUser | Location::PolicyRunMachine => "policy",
-                Location::Driver => "driver",
-                _ if changes::windows_own(e, f).is_some() => "windows_own",
-                _ if matches!(e.switch, Switch::Unknown(_)) && e.data.is_none() && e.unread.is_none() => "unknown_form",
-                _ if e.data.is_none() || changes::reading(e).is_none() || e.unread.is_some() => "unreadable",
-                _ if e.off_only.is_some() && on => "off_only",
-                _ if f.sign.is_none() && matches!(e.location, Location::Service | Location::LogonTask) => "checking",
-                _ if matches!(f.sign.as_ref().map(|s| &s.signer), Some(Signer::Unknown(_))) && e.location == Location::Service => "signer_unknown",
-                _ if e.data.as_ref().and_then(|d| d.on()) == Some(on) => "already",
-                _ => "not_switched",
-            }),
-        ),
+        Route::Not(_) => ("none", Some(no_route_why(e, f, on))),
     };
     obj! { "state" => state, "route" => route, "why" => why, "off_only" => e.off_only.is_some() }
 }
 
+/// Why switching an entry `on` (or off) has no route (`changes::route` said `Not`), as a code: the
+/// window's reasons, never its sentences.
+fn no_route_why(e: &Entry, f: &Facts, on: bool) -> &'static str {
+    match e.location {
+        Location::RunOnceUser | Location::RunOnceMachine | Location::RunOnceMachine32 => "runs_once",
+        Location::PolicyRunUser | Location::PolicyRunMachine => "policy",
+        Location::Driver => "driver",
+        _ if changes::windows_own(e, f).is_some() => "windows_own",
+        _ if matches!(e.switch, Switch::Unknown(_)) && e.data.is_none() && e.unread.is_none() => "unknown_form",
+        _ if e.data.is_none() || changes::reading(e).is_none() || e.unread.is_some() => "unreadable",
+        _ if e.off_only.is_some() && on => "off_only",
+        _ if changes::unchecked(e, f).is_some() && on => "off_only",
+        _ if f.sign.is_none() && matches!(e.location, Location::Service | Location::LogonTask) => "checking",
+        _ if matches!(f.sign.as_ref().map(|s| &s.signer), Some(Signer::Unknown(_))) && e.location == Location::Service => "signer_unknown",
+        _ if e.data.as_ref().and_then(|d| d.on()) == Some(on) => "already",
+        _ => "not_switched",
+    }
+}
+
 /// One entry as `list` shows it, everything from outside masked and capped here.
-fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, mk: &Masker, svc: &Services, now_ft: u64) -> J {
+fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk: &Masker, svc: &Services, now_ft: u64) -> J {
     let (key, key_masked, key_escaped) = mk.key(&e.key);
     let (command, command_cut) = mk.command(&e.raw);
     let expanded = if e.expanded == e.raw || e.expanded.trim().is_empty() { None } else { Some(mk.command(&e.expanded).0) };
@@ -1256,6 +1396,7 @@ fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, mk: &Masker, svc: &Servic
         "key" => key,
         "key_masked" => key_masked,
         "key_escaped" => key_escaped,
+        "index" => index,
         "group" => group_word(Group::of(e.location)),
         "location" => e.location.tag(),
         "name" => mk.val(&e.name, NAME_CAP),
@@ -1347,7 +1488,11 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
     let sc = scan_pc(pc.clone(), files.switched_off.clone(), deadline);
     let now = (svc.now_ms)() / 1000;
     let now_ft = dates::filetime_from_unix(now);
-    let mk = Masker::new(a.private, &pc.account(), &(svc.profiles)(&*pc));
+    let account = pc.account();
+    let mk = Masker::new(a.private, &account, &(svc.profiles)(&*pc));
+    // Every entry read, by key: the indexes plan takes, and this listing's id (`write::list_id`).
+    let order = write::key_order(&sc.entries);
+    let list_id = write::list_id(&guid, &account.sid, &order);
     let mut entries = sc.entries.clone();
     // What this PC's earlier looks say about when each entry came (the window's `seen_evidence`).
     if let Some(b) = &files.baseline {
@@ -1372,7 +1517,7 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
         if a.group.is_some_and(|g| Group::of(e.location) != g) || (a.new && news[i] != Some(true)) || (a.recent && !groups::recent(e, now)) {
             continue;
         }
-        let row = entry_json(e, f, news[i], &mk, svc, now_ft);
+        let row = entry_json(e, f, news[i], write::index_of(&order, &e.key), &mk, svc, now_ft);
         if let Some(n) = &needle {
             let shows = ["name", "publisher", "place", "key", "command", "expanded"].iter().any(|k| row.get(k).and_then(J::as_str).is_some_and(|v| v.to_lowercase().contains(n.as_str())));
             if !shows {
@@ -1403,6 +1548,7 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
                     "new" => c.new, "unread" => c.unread, "not_opened" => not_opened, "not_checked" => c.checking, "matched" => matched, "microsoft_hidden" => hidden,
                 },
             ),
+            ("list_id", J::from(list_id)),
             ("sources", J::Arr(Location::ALL.into_iter().map(|l| source_json(l, &sc)).collect())),
         ],
     );
@@ -1484,12 +1630,15 @@ fn why_code(w: &str) -> &'static str {
     }
 }
 
+/// How a pending record was settled, by the words after "settled …: " (the window's at start or
+/// after its helper ended, the command line's `write::SETTLED_BY`).
 fn settled_code(w: &str) -> &'static str {
-    match w {
-        "settled at start: the change had been made" => "made",
-        "settled at start: the change had not been made" => "not_made",
-        "settled at start: the entry is gone" => "gone",
-        "settled at start: neither the old nor the new data is there" => "changed_elsewhere",
+    let known = w.starts_with("settled at start: ") || w.starts_with("settled after the helper ended: ") || w.starts_with(write::SETTLED_BY);
+    match w.split_once(": ").map(|(_, rest)| rest).filter(|_| known) {
+        Some("the change had been made") => "made",
+        Some("the change had not been made") => "not_made",
+        Some("the entry is gone") => "gone",
+        Some("neither the old nor the new data is there") => "changed_elsewhere",
         _ => "other",
     }
 }
@@ -1529,6 +1678,7 @@ fn record_json(r: &Record, j: &Journal, mk: &Masker, svc: &Services) -> J {
     obj! {
         "id" => tx(&r.id, 100),
         "batch" => tx(&r.session, 100),
+        "by" => write::by_word(&r.session),
         "time" => svc.iso(r.time),
         "name" => mk.val(&r.name, NAME_CAP),
         "key" => key,
@@ -1539,6 +1689,7 @@ fn record_json(r: &Record, j: &Journal, mk: &Masker, svc: &Services) -> J {
         "from" => data_word(&r.old),
         "to" => data_word(&r.new),
         "status" => status,
+        "interrupted" => write::interrupted(r),
         "why" => code,
         "error_code" => error,
         "settled" => r.settled.as_deref().map(settled_code),
@@ -1567,13 +1718,17 @@ fn history(private: bool, call: &Call, svc: &Services) -> J {
     let summary = if !usable {
         "The window's journal could not be read; it is left as it is.".to_string()
     } else if !found {
-        "There is no journal on this PC yet: the window has switched nothing here.".to_string()
+        "There is no journal on this PC yet: VibeBoot has switched nothing here.".to_string()
     } else {
         let n = mine.len();
         let mut s = if n == 1 { "1 change on this PC in the journal".to_string() } else { format!("{n} changes on this PC in the journal") };
-        s.push_str(&format!(": {undoable} can still be undone in the window"));
+        s.push_str(&format!(": {undoable} can still be undone"));
         if pending > 0 {
-            s.push_str(&format!(", {pending} still pending (the window settles {})", if pending == 1 { "it" } else { "them" }));
+            let cut = mine.iter().filter(|r| write::interrupted(r)).count();
+            s.push_str(&format!(", {pending} still pending"));
+            if cut > 0 {
+                s.push_str(&format!(" ({cut} cut short: the next apply, undo or plan, or the window, settles {})", if cut == 1 { "it" } else { "them" }));
+            }
         }
         s.push('.');
         s
@@ -1581,7 +1736,11 @@ fn history(private: bool, call: &Call, svc: &Services) -> J {
     let rows: Vec<J> = mine.iter().map(|r| record_json(r, &j, &mk, svc)).collect();
     let mut result = J::result(summary, vec![("found", J::from(found)), ("usable", J::from(usable))]);
     core::put_list(&mut result, call.parsed(), "records", rows);
+    core::put_list(&mut result, call.parsed(), "batches", write::batches_json(&mine, &j, svc));
+    result.set("interrupted", mine.iter().filter(|r| write::interrupted(r)).count());
     result.set("records_elsewhere", elsewhere);
     result.set("withheld", core::withheld(private, HISTORY_WITHHELD));
     result
 }
+
+mod write;

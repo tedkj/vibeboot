@@ -62,16 +62,22 @@ in `.json`, when its folder does not exist, when it would land in VibeBoot's own
 elevated, in Windows, Program Files or a Startup folder), or when a file is already there (unless
 `--overwrite`). A refusal carries a word in `error.state`, never advice.
 
-What it does not do, said first: in this version it only reads. It switches no entry off or on
-and undoes nothing (that stays in the window for now), it does not judge whether an entry is
-harmful, and it deletes nothing.
+What it does not do, said first: it switches only this user's own entries (this user's Run key,
+this user's Startup folder, this user's own logon tasks), exactly as the window's switch does
+(Windows' own StartupApproved value, a task's Enabled flag). Entries under HKLM, the common
+Startup folder, other accounts' tasks, services and drivers are planned as `needs_admin` and
+switched in the window only: the command line never asks for administrator rights, also from an
+elevated shell. It does not judge whether an entry is harmful, and it deletes nothing.
 
 | Command | What it does |
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `list [--all] [--group sign_in\|tasks\|once\|services\|drivers] [--new] [--recent] [--filter text] [--limit 100] [--private]` | Everything that starts with this PC, as the window lists it: each entry's command line (as its shape), program file, signer, dates, whether it is new since the window's last look, and its switch (as codes: whether the window switches it without administrator rights). Microsoft's own entries are counted, not listed, unless `--all`; each place says whether it was read whole |
-| `history [--limit 50] [--private]` | What the window switched on this PC before, newest first, and whether each change can still be undone in the window |
+| `plan off\|on <key>... [--list <list id>] [--private]` | Plans switching 1 to 64 entries off or on (by the key or the index `list` printed; an index with that listing's `list_id`), saves the plan and changes nothing. Off is always allowed on this user's own entries; on only to switch back on what VibeBoot itself switched off (anything else, however it is signed, is `needs_window`: switched on in the window) |
+| `apply <plan id>` | Makes a plan's changes once, within 24 hours: each row read afresh and switched only when it is exactly as the plan saw it (else `changed`), each change journaled first in the window's journal |
+| `undo <batch> \| --record <id>` | Takes back a batch (the command line's or a window session's) or one record, as the window's Journal Undo does |
+| `history [--limit 50] [--private]` | What VibeBoot switched on this PC before, newest first, by batch, whether each change can still be undone, and any change cut short |
 
 A listing usually takes a few seconds. It has a hard deadline (100 seconds): a place or a
 signature check that has not answered by then is said (`timed_out`, `not_checked`) and the
@@ -90,6 +96,14 @@ the scanner's notes come as codes. Without `--private` it also withholds the pro
 (entry names and keys included), accounts that are not well-known ones, and task authors written
 as accounts; `withheld` lists them.
 
+Switching from a script: `list` prints each entry's `key` and `index` and the listing's `list_id`;
+`plan off n3 n7 --list <list_id>` (or by keys) saves a plan and says per entry what it would do;
+`apply <plan id>` makes it and answers the `batch` id; `undo <batch>` takes it back. The window's
+Journal shows the same changes and its Undo takes them back too. A change's journal record is on
+disk before the change is made; a command killed half way leaves a pending record that the next
+`apply`, `undo` or `plan`, or the window, settles first, by what is there (`history` lists it
+meanwhile), so `undo <batch>` of a batch cut short works at once.
+
 A real run (on an empty data folder):
 
 ```text
@@ -102,12 +116,15 @@ A real run (on an empty data folder):
   "command": "history",
   "ok": true,
   "result": {
-    "summary": "There is no journal on this PC yet: the window has switched nothing here.",
+    "summary": "There is no journal on this PC yet: VibeBoot has switched nothing here.",
     "found": false,
     "usable": true,
     "records": [],
     "records_total": 0,
     "more": false,
+    "batches": [],
+    "batches_total": 0,
+    "interrupted": 0,
     "records_elsewhere": 0,
     "withheld": [
       "profile_folders",
