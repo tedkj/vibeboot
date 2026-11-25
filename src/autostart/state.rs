@@ -203,12 +203,12 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     }
 
     /// One change that must be in the file before the caller acts on what it records (a journal
-    /// record "pending", F17): written now with whatever else waits. Err(Busy): the journal's lock
-    /// stayed taken by another writer for the whole wait: the change is taken back out (it never
-    /// lands later) and nothing was written. Otherwise as `change`: Ok(true) when every change is
-    /// in the file now, Ok(false) when they wait in memory (a file that cannot be read or written
-    /// now, a read-only stick).
-    pub fn change_unless_busy(&self, f: Change<T>) -> Result<bool, crate::store_lock::Busy> {
+    /// record "pending", F17): written now with whatever else waits. Err(Blocked): the journal's
+    /// lock stayed taken (or stuck) for the whole wait, or a file not the app's sits at its name:
+    /// the change is taken back out (it never lands later) and nothing was written. Otherwise as
+    /// `change`: Ok(true) when every change is in the file now, Ok(false) when they wait in memory
+    /// (a file that cannot be read or written now, a read-only stick).
+    pub fn change_unless_busy(&self, f: Change<T>) -> Result<bool, crate::store_lock::Blocked> {
         let _w = lock(&self.write);
         lock(&self.changes).push(f.clone());
         if let Err(busy) = self.write_changes(crate::store_lock::WINDOW_WAIT) {
@@ -253,10 +253,11 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         let _ = self.write_changes(crate::store_lock::EXIT_WAIT);
     }
 
-    /// `flush` under the write lock, waiting at most `wait` for the journal's lock. Err(Busy) only
-    /// when that lock stayed taken: every other way it ends (written, or waiting for a file that
-    /// cannot be read or written now) is Ok.
-    fn write_changes(&self, wait: std::time::Duration) -> Result<(), crate::store_lock::Busy> {
+    /// `flush` under the write lock, waiting at most `wait` for the journal's lock. Err(Blocked)
+    /// only when no lock could be held for a reason that is not lasting (`store_lock::Blocked`):
+    /// every other way it ends (written, or waiting for a file that cannot be read or written now)
+    /// is Ok.
+    fn write_changes(&self, wait: std::time::Duration) -> Result<(), crate::store_lock::Blocked> {
         let n = lock(&self.changes).len();
         if n == 0 {
             return Ok(());

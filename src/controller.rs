@@ -286,6 +286,18 @@ fn lock<X>(m: &Mutex<X>) -> std::sync::MutexGuard<'_, X> {
 /// already says "was not made".
 pub const JOURNAL_BUSY: &str = "the journal was busy; try again";
 
+/// A change's refusal while a file that is not VibeBoot's (a read-only hard link someone put
+/// there) sits at the journal's lock name: never touched, and nothing is changed until it goes.
+pub const JOURNAL_NOT_OURS: &str = "journal.json.lock is not VibeBoot's; remove it";
+
+/// The words of a change not made because its record could not go to disk first.
+fn blocked_words(b: crate::store_lock::Blocked) -> &'static str {
+    match b {
+        crate::store_lock::Blocked::Busy => JOURNAL_BUSY,
+        crate::store_lock::Blocked::NotOurs => JOURNAL_NOT_OURS,
+    }
+}
+
 /// A fresh id: the time and 8 random hex digits (the journal's record ids, the session).
 fn fresh_id(now: i64) -> String {
     let r = crate::helper::sys::random16().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or_else(|| std::process::id() ^ (now as u32));
@@ -340,10 +352,11 @@ impl Ctx {
     }
 
     /// Pending records that must be in the journal before their changes are made (F17), in one
-    /// write. Err: the journal's lock stayed taken by another VibeBoot program for the whole wait:
-    /// nothing was written, and the changes must not be made. A journal that cannot be written for
-    /// another reason (a read-only stick) keeps them in memory, as always.
-    fn write_first(&self, recs: &[Record]) -> Result<(), crate::store_lock::Busy> {
+    /// write. Err: the journal's lock stayed taken (or stuck) for the whole wait, or a file not
+    /// VibeBoot's sits at its name: nothing was written, and the changes must not be made. A
+    /// journal that cannot be written for another reason (a read-only stick) keeps them in memory,
+    /// as always.
+    fn write_first(&self, recs: &[Record]) -> Result<(), crate::store_lock::Blocked> {
         let rs = recs.to_vec();
         self.journal
             .change_unless_busy(Arc::new(move |j: &mut Journal| {
@@ -414,9 +427,10 @@ impl Ctx {
         let mut done = Vec::new();
         let mut errors = Vec::new();
         let mut declined = false;
-        // The journal's lock stayed taken once (F17): the rest of the batch is not tried either
-        // (no second wait, no prompt for a request that would not be sent).
-        let busy = std::cell::Cell::new(false);
+        // The journal's record could not go first once (F17: its lock busy or stuck, or a file not
+        // VibeBoot's at its name): the rest of the batch is not tried either (no second wait, no
+        // prompt for a request that would not be sent).
+        let busy: std::cell::Cell<Option<crate::store_lock::Blocked>> = std::cell::Cell::new(None);
         let late = crate::autostart::sys::Step::new(crate::autostart::sys::STEP_WAIT);
         let bound = |it: Item| late.run(|| Ctx::bound(&*self.pc, it));
         for it in direct {
@@ -430,9 +444,9 @@ impl Ctx {
             let mut rec = self.record(&it, Status::Pending);
             // Its record on disk first; while another VibeBoot program holds the journal (the
             // whole wait) the change is not made: refused, nothing written or journaled.
-            if busy.get() || self.write_first(std::slice::from_ref(&rec)).is_err() {
-                busy.set(true);
-                done.push(Done { item: it, status: Some(Status::Refused(JOURNAL_BUSY.into())), live: None });
+            if let Some(b) = busy.get().or_else(|| self.write_first(std::slice::from_ref(&rec)).err()) {
+                busy.set(Some(b));
+                done.push(Done { item: it, status: Some(Status::Refused(blocked_words(b).into())), live: None });
                 continue;
             }
             let out = Ctx::worded(&it, Ctx::act(&*self.pc, &it));
@@ -442,7 +456,7 @@ impl Ctx {
             done.push(Done { item: it, status: Some(rec.status), live });
         }
         for (job, items) in admin {
-            if declined || busy.get() {
+            if declined || busy.get().is_some() {
                 done.extend(items.into_iter().map(|item| Done { item, status: None, live: None }));
                 continue;
             }
@@ -464,8 +478,8 @@ impl Ctx {
             // while another VibeBoot program holds the journal the request is not sent (false):
             // nothing is done, the changes stay queued.
             let connected = || {
-                if self.write_first(&recs).is_err() {
-                    busy.set(true);
+                if let Err(b) = self.write_first(&recs) {
+                    busy.set(Some(b));
                     return false;
                 }
                 wrote.store(true, Ordering::SeqCst);
@@ -479,7 +493,13 @@ impl Ctx {
                     if e == ElevError::Declined {
                         declined = true;
                     }
-                    errors.push(e.words());
+                    // Not sent because a file not VibeBoot's sits at the journal's lock name:
+                    // said in those words, not as a busy journal.
+                    if busy.get() == Some(crate::store_lock::Blocked::NotOurs) {
+                        errors.push(format!("Not done: {JOURNAL_NOT_OURS}."));
+                    } else {
+                        errors.push(e.words());
+                    }
                     vec![None; items.len()]
                 }
             };
