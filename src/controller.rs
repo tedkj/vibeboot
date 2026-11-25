@@ -281,6 +281,11 @@ fn lock<X>(m: &Mutex<X>) -> std::sync::MutexGuard<'_, X> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A change's refusal while the journal's lock stayed taken (VibeBoot-cli.exe writing it) or stuck
+/// for the whole wait: its record could not go to disk first, so it was not made (F17). The toast
+/// already says "was not made".
+pub const JOURNAL_BUSY: &str = "the journal was busy; try again";
+
 /// A fresh id: the time and 8 random hex digits (the journal's record ids, the session).
 fn fresh_id(now: i64) -> String {
     let r = crate::helper::sys::random16().map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or_else(|| std::process::id() ^ (now as u32));
@@ -319,12 +324,34 @@ impl Ctx {
             status,
             undo_of: it.undo_of.clone(),
             settled: None,
+            // While pending: this window, so no other VibeBoot program settles it meanwhile.
+            owner: journal::Owner::me(),
         }
     }
 
+    /// The record written (its outcome: no owner kept once it is no longer pending); a write that
+    /// cannot happen now waits in memory (`Store::change`).
     fn write(&self, r: &Record) {
-        let r = r.clone();
+        let mut r = r.clone();
+        if r.status != Status::Pending {
+            r.owner = None;
+        }
         self.journal.change(Arc::new(move |j: &mut Journal| j.upsert(r.clone())));
+    }
+
+    /// Pending records that must be in the journal before their changes are made (F17), in one
+    /// write. Err: the journal's lock stayed taken by another VibeBoot program for the whole wait:
+    /// nothing was written, and the changes must not be made. A journal that cannot be written for
+    /// another reason (a read-only stick) keeps them in memory, as always.
+    fn write_first(&self, recs: &[Record]) -> Result<(), crate::store_lock::Busy> {
+        let rs = recs.to_vec();
+        self.journal
+            .change_unless_busy(Arc::new(move |j: &mut Journal| {
+                for r in &rs {
+                    j.upsert(r.clone());
+                }
+            }))
+            .map(|_| ())
     }
 
     /// A change whose outcome nobody told: settled against the live data (unknown stays pending).
@@ -387,6 +414,9 @@ impl Ctx {
         let mut done = Vec::new();
         let mut errors = Vec::new();
         let mut declined = false;
+        // The journal's lock stayed taken once (F17): the rest of the batch is not tried either
+        // (no second wait, no prompt for a request that would not be sent).
+        let busy = std::cell::Cell::new(false);
         let late = crate::autostart::sys::Step::new(crate::autostart::sys::STEP_WAIT);
         let bound = |it: Item| late.run(|| Ctx::bound(&*self.pc, it));
         for it in direct {
@@ -398,7 +428,13 @@ impl Ctx {
                 }
             };
             let mut rec = self.record(&it, Status::Pending);
-            self.write(&rec);
+            // Its record on disk first; while another VibeBoot program holds the journal (the
+            // whole wait) the change is not made: refused, nothing written or journaled.
+            if busy.get() || self.write_first(std::slice::from_ref(&rec)).is_err() {
+                busy.set(true);
+                done.push(Done { item: it, status: Some(Status::Refused(JOURNAL_BUSY.into())), live: None });
+                continue;
+            }
             let out = Ctx::worded(&it, Ctx::act(&*self.pc, &it));
             rec.status = Ctx::status_of(&out);
             self.write(&rec);
@@ -406,7 +442,7 @@ impl Ctx {
             done.push(Done { item: it, status: Some(rec.status), live });
         }
         for (job, items) in admin {
-            if declined {
+            if declined || busy.get() {
                 done.extend(items.into_iter().map(|item| Done { item, status: None, live: None }));
                 continue;
             }
@@ -424,11 +460,16 @@ impl Ctx {
             let mut recs: Vec<Record> = items.iter().map(|it| self.record(it, Status::Pending)).collect();
             let reqs: Vec<Request> = items.iter().map(|it| it.req.clone()).collect();
             let wrote = AtomicBool::new(false);
+            // The pending records go out right before the request (none for a declined prompt);
+            // while another VibeBoot program holds the journal the request is not sent (false):
+            // nothing is done, the changes stay queued.
             let connected = || {
-                for r in &recs {
-                    self.write(r);
+                if self.write_first(&recs).is_err() {
+                    busy.set(true);
+                    return false;
                 }
                 wrote.store(true, Ordering::SeqCst);
+                true
             };
             let ans = self.elevator.run(job, epoch, &reqs, hwnd, &connected);
             let outs: Vec<Option<Outcome>> = match ans {
@@ -477,7 +518,8 @@ impl App {
         let session = fresh_id((svc.now)());
         let app = Rc::new(App {
             ui: ui.as_weak(),
-            journal_store: Store::new(local.join("journal.json")),
+            // VibeBoot-cli.exe may write the journal too: every write under its lock (F17).
+            journal_store: Store::new(local.join("journal.json")).locked(),
             seen_store: Store::new(local.join("seen.json")),
             session,
             svc,
@@ -625,11 +667,14 @@ impl App {
         let prefs_busy = self.prefs_pending.load(Ordering::SeqCst) > 0;
         let (store, journal_store, seen_store) = (self.store.clone(), self.journal_store.clone(), self.seen_store.clone());
         let (tx, rx) = channel::<()>();
-        // The journal (what Undo needs) and seen first: a prefs file whose read hangs (Roaming on
-        // a share that stopped answering) must not keep them from being written (X15RFAMA-3).
+        // seen.json and the journal (what Undo needs) before prefs: a prefs file whose read hangs
+        // (Roaming on a share that stopped answering) must not keep them from being written
+        // (X15RFAMA-3). seen.json first and the journal's lock waited for briefly
+        // (`flush_at_exit`): a companion holding it must not eat the exit's two seconds
+        // (LOCK-N-4).
         std::thread::spawn(move || {
-            journal_store.flush();
             seen_store.flush();
+            journal_store.flush_at_exit();
             if !prefs_busy {
                 store.flush();
             }
@@ -809,11 +854,10 @@ impl App {
         self.bg(move || {
             let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
             let mut told = Vec::new();
-            let blind = |p: &Path| matches!(std::fs::read(p), Err(e) if e.kind() != std::io::ErrorKind::NotFound);
             let j = journal.load();
             if journal.broken() {
                 told.push(("journal.json could not be read: the journal starts empty here, and the old file will be kept as journal.json.broken.".to_string(), ToastKind::Error));
-            } else if blind(journal.path()) {
+            } else if journal.unreadable_now() {
                 told.push(("journal.json cannot be read right now: this session's changes are kept and saved once it can be.".to_string(), ToastKind::Error));
             }
             let sn = seen.load();
@@ -824,15 +868,20 @@ impl App {
             // one step (RB6-3: a journal of many records on files that do not answer costs the
             // first scan at most 25 s per kind of read, `sys::STEP_WAIT` and its grace, never
             // one limit each; those not read stay pending).
+            // F17: a record whose writer still runs (VibeBoot-cli.exe in the middle of its change)
+            // is not settled; the write settles a record only while the journal, read again under
+            // its lock, still holds it pending with its writer gone (`settle_orphan`).
             let settled = crate::autostart::sys::step(|| {
                 let mut settled = 0;
-                for r in j.pending(&guid) {
+                for r in j.pending(&guid).into_iter().filter(|r| r.owner.as_ref().is_none_or(journal::Owner::gone)) {
                     let mut r = r.clone();
                     if let Some((status, note)) = journal::settle(&r, switch::read(&*pc, r.location, &r.ident)) {
                         r.status = status;
                         r.settled = Some(note);
                         let rr = r.clone();
-                        journal.change(Arc::new(move |x: &mut Journal| x.upsert(rr.clone())));
+                        journal.change(Arc::new(move |x: &mut Journal| {
+                            x.settle_orphan(rr.clone(), &journal::Owner::gone);
+                        }));
                         settled += 1;
                     }
                 }
@@ -1124,7 +1173,7 @@ impl App {
         self.set_busy(true, "Full scan: Windows asks for administrator rights…");
         let (pc, el) = (self.svc.pc.clone(), self.svc.elevator.clone());
         let hwnd = (self.svc.hwnd)();
-        self.bg(move || match el.run(Job::ScanTasks, epoch, &[], hwnd, &|| {}) {
+        self.bg(move || match el.run(Job::ScanTasks, epoch, &[], hwnd, &|| true) {
             Ok(Answer::Tasks(list, unread)) => {
                 let list: Vec<TaskRaw> = list;
                 Msg::Tasks { epoch, tp: scan::tasks(&*pc, Ok((list, unread))), full: true }

@@ -8,7 +8,8 @@
 //! `cli` is VibeBoot-cli.exe's (src/bin/vibeboot-cli.rs): the same scan and the journal for
 //! scripts and AI agents, read-only (`readonly`: the PC with its writes refused and its reads by
 //! name judged first), with the family's shared command-line files (`cli_core`, `cli_guard`,
-//! `cli_mask`).
+//! `cli_mask`). `store_lock` is the journal's lock across processes (F17), shared byte for byte
+//! with the other apps whose window and companion share a journal.
 
 pub mod autostart;
 pub mod changes;
@@ -27,6 +28,7 @@ pub mod prefs;
 pub mod readonly;
 pub mod records;
 pub mod report;
+pub mod store_lock;
 pub mod trust;
 
 use serde::{Deserialize, Serialize};

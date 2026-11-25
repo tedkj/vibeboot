@@ -681,17 +681,22 @@ impl ElevError {
     }
 }
 
+/// Why a job's request was not sent although its helper had connected: `connected` said no (the
+/// journal's lock stayed taken, so the pending records could not go to disk first, F17).
+pub const NOT_SENT: &str = "the journal was busy, so nothing was sent to the helper; try again";
+
 /// Runs admin jobs. `connected` is called once the helper proved to be ours, right before the
-/// request goes out (the journal's pending records are written there).
+/// request goes out (the journal's pending records are written there); when it answers false the
+/// request is not sent (`NOT_SENT`).
 pub trait Elevator: Send + Sync {
-    fn run(&self, job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn()) -> Result<Answer, ElevError>;
+    fn run(&self, job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn() -> bool) -> Result<Answer, ElevError>;
 }
 
 /// The real one: this exe, relaunched elevated.
 pub struct SystemElevator;
 
 impl Elevator for SystemElevator {
-    fn run(&self, job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn()) -> Result<Answer, ElevError> {
+    fn run(&self, job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn() -> bool) -> Result<Answer, ElevError> {
         sys::run_job(job, epoch, items, hwnd, connected)
     }
 }
@@ -718,12 +723,14 @@ impl FakeElevator {
 }
 
 impl Elevator for FakeElevator {
-    fn run(&self, job: Job, _epoch: u64, items: &[Request], _hwnd: isize, connected: &dyn Fn()) -> Result<Answer, ElevError> {
+    fn run(&self, job: Job, _epoch: u64, items: &[Request], _hwnd: isize, connected: &dyn Fn() -> bool) -> Result<Answer, ElevError> {
         self.asked.lock().unwrap().push((job, items.len()));
         if self.decline.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(ElevError::Declined);
         }
-        connected();
+        if !connected() {
+            return Err(ElevError::NotStarted(NOT_SENT.into()));
+        }
         if job == Job::ScanTasks {
             let hidden = self.hidden_tasks.lock().unwrap().clone();
             return self.pc.tasks().map(|(mut t, unread)| {
@@ -1050,7 +1057,7 @@ pub mod sys {
     }
 
     /// One job, start to end, on the calling (worker) thread.
-    pub fn run_job(job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn()) -> Result<Answer, ElevError> {
+    pub fn run_job(job: Job, epoch: u64, items: &[Request], hwnd: isize, connected: &dyn Fn() -> bool) -> Result<Answer, ElevError> {
         let request = encode_request(epoch, job, items).map_err(ElevError::NotStarted)?;
         let server = create().map_err(ElevError::NotStarted)?;
         let started = Instant::now();
@@ -1067,7 +1074,7 @@ pub mod sys {
     /// is that process running this exe, hear its hello, then send the request and read the
     /// answer until Done.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn serve(server: &Server, process: HANDLE, pid: u32, deadline: Instant, job: Job, epoch: u64, n_items: usize, request: &[u8], connected: &dyn Fn()) -> Result<Answer, ElevError> {
+    pub(crate) fn serve(server: &Server, process: HANDLE, pid: u32, deadline: Instant, job: Job, epoch: u64, n_items: usize, request: &[u8], connected: &dyn Fn() -> bool) -> Result<Answer, ElevError> {
         let ev = event();
         let mut ov = overlapped(&ev);
         // SAFETY: an overlapped connect on our pipe.
@@ -1114,7 +1121,10 @@ pub mod sys {
             let n = read(server, &mut buf, hello_by, process).map_err(|e| ElevError::NotStarted(format!("the helper said nothing ({e})")))?;
             pending.extend(dec.push(&buf[..n]).map_err(ElevError::NotStarted)?);
         }
-        connected();
+        // No pending records on disk: no request (the helper, hearing nothing, ends).
+        if !connected() {
+            return Err(ElevError::NotStarted(super::NOT_SENT.into()));
+        }
         // The request.
         {
             let ev = event();

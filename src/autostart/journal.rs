@@ -5,11 +5,14 @@
 //! definition, `def` and `core`, and the Undo is bound to the one its direction takes:
 //! `switch::apply` with old and new swapped checks exactly that);
 //! otherwise "changed since; not undone". A pending record found at start is checked against the
-//! live data and settled. Pure: the app reads the PC and keeps the file.
+//! live data and settled, unless the program that wrote it still runs (`owner`, F17: the window
+//! and VibeBoot-cli.exe both write the file, under `store_lock`). Pure: the app reads the PC and
+//! keeps the file.
 
 use super::def::Def;
 use super::switch::{Data, Request};
 use super::{Ident, Location};
+pub use crate::store_lock::Owner;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -69,6 +72,11 @@ pub struct Record {
     /// How a pending record found at start was settled.
     #[serde(default)]
     pub settled: Option<String>,
+    /// While pending: the program making the change (pid and start, F26), so nobody else settles
+    /// it while that program runs. None once settled, and in records from before it was kept
+    /// (their writer is long gone); never written when None, so other records keep their old shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Owner>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +216,21 @@ impl Journal {
     /// This PC's records still pending (a crash between "pending" and "done").
     pub fn pending(&self, pc: &str) -> Vec<&Record> {
         self.records.iter().filter(|r| r.pc == pc && r.status == Status::Pending).collect()
+    }
+
+    /// A pending record replaced by its settled form (`settled`, same id), only while THIS
+    /// journal (the file as read just now, under the journal's lock) still holds it pending and
+    /// its writer is gone (`gone` on its owner; a record without one was written before owners
+    /// were kept): a record another program is still working on, or one it finished meanwhile,
+    /// is never written over, and one no longer there is not put back (F17). True when replaced.
+    pub fn settle_orphan(&mut self, settled: Record, gone: &dyn Fn(&Owner) -> bool) -> bool {
+        match self.records.iter_mut().find(|x| x.id == settled.id) {
+            Some(x) if x.status == Status::Pending && x.owner.as_ref().is_none_or(gone) => {
+                *x = Record { owner: None, ..settled };
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Services the app switched to Manual on this PC and nobody switched back: the newest tried
