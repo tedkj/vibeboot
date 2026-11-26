@@ -540,7 +540,8 @@ impl App {
             ui: ui.as_weak(),
             // VibeBoot-cli.exe may write the journal too: every write under its lock (F17).
             journal_store: Store::new(local.join("journal.json")).locked(),
-            seen_store: Store::new(local.join("seen.json")),
+            // VibeBoot-cli.exe's `list --mark-seen` may record a look too: under the same lock.
+            seen_store: Store::new(local.join("seen.json")).locked(),
             session,
             svc,
             store,
@@ -689,11 +690,11 @@ impl App {
         let (tx, rx) = channel::<()>();
         // seen.json and the journal (what Undo needs) before prefs: a prefs file whose read hangs
         // (Roaming on a share that stopped answering) must not keep them from being written
-        // (X15RFAMA-3). seen.json first and the journal's lock waited for briefly
-        // (`flush_at_exit`): a companion holding it must not eat the exit's two seconds
+        // (X15RFAMA-3). seen.json first, then the journal, each lock waited for briefly
+        // (`flush_at_exit`): a companion holding one must not eat the exit's two seconds
         // (LOCK-N-4).
         std::thread::spawn(move || {
-            seen_store.flush();
+            seen_store.flush_at_exit();
             journal_store.flush_at_exit();
             if !prefs_busy {
                 store.flush();

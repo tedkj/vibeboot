@@ -62,27 +62,37 @@ in `.json`, when its folder does not exist, when it would land in VibeBoot's own
 elevated, in Windows, Program Files or a Startup folder), or when a file is already there (unless
 `--overwrite`). A refusal carries a word in `error.state`, never advice.
 
-What it does not do, said first: it switches only this user's own entries (this user's Run key,
-this user's Startup folder, this user's own logon tasks), exactly as the window's switch does
-(Windows' own StartupApproved value, a task's Enabled flag). Entries under HKLM, the common
-Startup folder, other accounts' tasks, services and drivers are planned as `needs_admin` and
-switched in the window only: the command line never asks for administrator rights, also from an
-elevated shell. It does not judge whether an entry is harmful, and it deletes nothing.
+What it does not do, said first: it never asks for administrator rights and never starts
+VibeBoot's administrator helper. It switches what the window switches, the way the window does
+(Windows' own StartupApproved value, a task's Enabled flag, a service's start type), off or on,
+and nothing the window leaves alone (drivers, RunOnce and policy entries, Windows' own services
+and tasks). This user's own entries (this user's Run key, this user's Startup folder, this user's
+own logon tasks) are switched directly. Everyone's entries (HKLM Run, the common Startup folder,
+other accounts' tasks, services) need administrator rights, as in the window: from a shell you
+already started as administrator the command line switches them with the window's own
+administrator step, run inside its own process (no prompt, so an agent left running in such a
+shell can change what starts for every account); otherwise they are planned as `needs_admin`.
+Nothing a program running as you can write steers that: such a plan is bound in
+`HKLM\SOFTWARE\VibeBoot` (its id, a hash of its file, the time) and applied only when its file is
+exactly the one bound (`plan_unbound`), and an elevated undo needs VibeBoot's own
+administrator-only evidence of the switch-off it takes back (`no_record` otherwise). A
+switch-on lets that program start again. It does not judge whether an entry is harmful, and it
+deletes nothing.
 
 | Command | What it does |
 |---|---|
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
-| `list [--all] [--group sign_in\|tasks\|once\|services\|drivers] [--new] [--recent] [--filter text] [--limit 100] [--private]` | Everything that starts with this PC, as the window lists it: each entry's command line (as its shape), program file, signer, dates, whether it is new since the window's last look, and its switch (as codes: whether the window switches it without administrator rights). Microsoft's own entries are counted, not listed, unless `--all`; each place says whether it was read whole |
-| `plan off\|on <key>... [--list <list id>] [--private]` | Plans switching 1 to 64 entries off or on (by the key or the index `list` printed; an index with that listing's `list_id`), saves the plan and changes nothing. Off is always allowed on this user's own entries; on only to switch back on what VibeBoot itself switched off (anything else, however it is signed, is `needs_window`: switched on in the window) |
+| `list [--all] [--group sign_in\|tasks\|once\|services\|drivers] [--new] [--recent] [--filter text] [--limit 100] [--private] [--mark-seen]` | Everything that starts with this PC, as the window lists it: each entry's command line (as its shape), program file, signer, dates, whether it is new since the last look, and its switch (as codes: whether the window switches it without administrator rights). Microsoft's own entries are counted, not listed, unless `--all`; each place says whether it was read whole. `--mark-seen` records a complete listing as a look, as a scan in the window does |
+| `plan off\|on <key>... [--list <list id>] [--private]` | Plans switching 1 to 64 entries off or on (by the key or the index `list` printed; an index with that listing's `list_id`), saves the plan and changes nothing. Each row says its `route`: `direct` (this user's own entry) or `elevated` (the window's administrator step, in an elevated shell); everyone's entries in an unelevated shell are `needs_admin`. A switch-on of something VibeBoot itself switched off is made as the window's Undo (`basis: undo`) |
 | `apply <plan id>` | Makes a plan's changes once, within 24 hours: each row read afresh and switched only when it is exactly as the plan saw it (else `changed`), each change journaled first in the window's journal |
-| `undo <batch> \| --record <id>` | Takes back a batch (the command line's or a window session's) or one record, as the window's Journal Undo does |
+| `undo <batch> \| --record <id>` | Takes back a batch (the command line's or a window session's) or one record, as the window's Journal Undo does (everyone's entries from an elevated shell) |
 | `history [--limit 50] [--private]` | What VibeBoot switched on this PC before, newest first, by batch, whether each change can still be undone, and any change cut short |
 
 A listing usually takes a few seconds. It has a hard deadline (100 seconds): a place or a
 signature check that has not answered by then is said (`timed_out`, `not_checked`) and the
-answer is `partial` with what was read. "New" is new since the window's last look: the command
-line never records a look, settles a journal record or prunes anything. A startup entry, a
+answer is `partial` with what was read. "New" is new since the last look: the command line
+records a look only with `list --mark-seen`, and never prunes anything. A startup entry, a
 shortcut or a program on a share, a WebDAV path, a mapped network drive or a device path is
 reported (`not_opened`, `off_machine`) and never opened, so no server learns of the listing; a
 path through a link (a junction, a symbolic link), through a folder it may not look at, or to a

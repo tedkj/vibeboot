@@ -138,15 +138,17 @@ impl Job {
 
     /// One item of the job, checked and done: a `TaskUndo` that switches its task back on by
     /// `records::undo_on` (the lock lifted only with the helper's own record of that off), every
-    /// other item by `switch::apply`. A task switch-off the helper made (either job) is recorded
-    /// in `kept` once done; a record that cannot be kept leaves the off done, and its Undo says
-    /// there is no record.
+    /// other item by `switch::apply`. A task switch-off or an all-users startup entry's switch-off
+    /// the helper made is recorded in `kept` once done (the startup ones since BOOTP-N-2: the
+    /// admin-side evidence VibeBoot-cli.exe's elevated undo requires; the window's own Undo does
+    /// not read them); a record that cannot be kept leaves the off done, and its Undo says there
+    /// is no record.
     pub fn act(self, pc: &dyn Pc, kept: &dyn Store, r: &Request) -> Outcome {
         if self == Job::TaskUndo && r.new.on() == Some(true) {
             return records::undo_on(pc, kept, r);
         }
         let o = switch::apply(pc, r);
-        if matches!(self, Job::TaskSet | Job::TaskUndo) && o == Outcome::Done && r.new.on() == Some(false) {
+        if matches!(self, Job::TaskSet | Job::TaskUndo | Job::StartupSet) && o == Outcome::Done && r.new.on() == Some(false) {
             let _ = records::keep_off(pc, kept, r);
         }
         o

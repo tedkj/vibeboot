@@ -27,7 +27,7 @@
 
 use crate::autostart::def::{self, Def};
 use crate::autostart::pc::Pc;
-use crate::autostart::switch::{self, Data, Outcome, Request};
+use crate::autostart::switch::{self, Outcome, Request};
 use crate::autostart::{Ident, Location};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -207,16 +207,30 @@ pub fn record_off(s: &dyn Store, id: &Id, path: &str, def: Def, now: i64) -> Res
     Ok(())
 }
 
-/// The record that lets the Undo `undo` (a task switched back on) lift the Windows-own lock: one
-/// of the same task with the same definition (the Undo's binding, the record's `def`), not used,
-/// at most 30 days old (an expired one is deleted here) and not stamped ahead of the clock (kept);
-/// the newest of them. Its name and itself, or why there is none, in words. Records that cannot be
-/// read or trusted are their own answer, never a yes.
+/// What a kept record names: a task by its path (as before), an all-users startup entry (HKLM Run,
+/// Run32, the common Startup folder) by its location's tag and its name (`RunMachine|Vendor`: the
+/// helper's `startup-set` switch-offs are kept too, so a later Undo has admin-side evidence).
+pub fn kept_name(r: &Request) -> Option<String> {
+    match (r.location, &r.ident) {
+        (Location::LogonTask, Ident::Task { path }) => Some(path.clone()),
+        (Location::RunMachine | Location::RunMachine32, Ident::Value { name }) | (Location::StartupCommon, Ident::File { name, .. }) => Some(format!("{}|{}", r.location.tag(), String::from_utf16_lossy(name))),
+        _ => None,
+    }
+}
+
+/// The record that lets the Undo `undo` (an entry switched back on) rest on the helper's own word:
+/// for a task, lifting the Windows-own lock; for VibeBoot-cli.exe's elevated undo, the only ground
+/// for any machine-wide switch-on. One of the same entry (`kept_name`) with the same definition
+/// (the Undo's binding, the record's `def`), not used, at most 30 days old (an expired one is
+/// deleted here) and not stamped ahead of the clock (kept); the newest of them. Its name and
+/// itself, or why there is none, in words. Records that cannot be read or trusted are their own
+/// answer, never a yes.
 pub fn check_undo(s: &dyn Store, undo: &Request, now: i64) -> Result<(String, Record), String> {
-    let path = match (undo.location, &undo.ident, &undo.old, &undo.new) {
-        (Location::LogonTask, Ident::Task { path }, Data::TaskEnabled(false), Data::TaskEnabled(true)) => path,
-        _ => return Err(NOT_RECORDED.into()),
-    };
+    if undo.new.on() != Some(true) || undo.old.on() != Some(false) {
+        return Err(NOT_RECORDED.into());
+    }
+    let Some(path) = kept_name(undo) else { return Err(NOT_RECORDED.into()) };
+    let path = &path;
     let found = records(s).map_err(|e| format!("{NO_RECORDS} ({e})"))?;
     let (mut used, mut old, mut early) = (false, false, false);
     let mut best: Option<(String, Record)> = None;
@@ -254,15 +268,63 @@ pub fn mark_used(s: &dyn Store, name: &str, r: &Record, now: i64) -> Result<(), 
 /// replaced under its path since the write gets none, so a record never attests a definition
 /// the helper did not switch off). Err: no record was kept (its Undo will say so).
 pub fn keep_off(pc: &dyn Pc, s: &dyn Store, r: &Request) -> Result<(), String> {
-    let Ident::Task { path } = &r.ident else { return Err("not a task".into()) };
+    let Some(path) = kept_name(r) else { return Err("not a task or an all-users startup entry".into()) };
     let def = match crate::autostart::sys::step(|| def::read(pc, r.location, &r.ident)) {
         Ok(Some(f)) if f.binds(r.def, Some(false)) => f.def,
-        Ok(Some(_)) => return Err("the task was replaced after it was switched off".into()),
-        Ok(None) => return Err("the task is gone".into()),
+        Ok(Some(_)) => return Err("the entry was replaced after it was switched off".into()),
+        Ok(None) => return Err("the entry is gone".into()),
         Err(e) => return Err(e),
     };
     let id = crate::helper::sys::random16().ok_or("no random id")?;
-    record_off(s, &id, path, def, now())
+    record_off(s, &id, &path, def, now())
+}
+
+// ---------- plans bound by an elevated VibeBoot-cli.exe `plan` (BOOTP-N-1) ----------
+
+/// The name prefix of a plan's binding (`plan-<16 hex digits>`): never a record's name (records
+/// are named by 32 hex digits), so `records` and its prune leave bindings alone.
+pub const PLAN_PREFIX: &str = "plan-";
+
+/// A plan binding's bytes: what the elevated `plan` saved, by the SHA-256 of the plan file's exact
+/// bytes, with the plan's id and the unix seconds it was bound. Nothing else.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanBinding {
+    pub kind: String,
+    pub plan: String,
+    pub sha256: String,
+    pub at: i64,
+}
+
+fn binding_name(plan: &str) -> Option<String> {
+    (plan.len() == 16 && plan.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then(|| format!("{PLAN_PREFIX}{plan}"))
+}
+
+/// Bind a plan with machine-wide rows (written only by an elevated `plan`, in this admin-only
+/// store, before its file is saved): its id, the SHA-256 of its file's bytes, the time. Bindings
+/// past the records' life (`MAX_AGE`) go first.
+pub fn bind_plan(s: &dyn Store, plan: &str, sha256: &str, now: i64) -> Result<(), String> {
+    let name = binding_name(plan).ok_or("not a plan id")?;
+    for (n, b) in s.list()? {
+        let old = n.starts_with(PLAN_PREFIX) && serde_json::from_slice::<PlanBinding>(&b).map_or(true, |p| expired(p.at, now));
+        if old {
+            let _ = s.delete(&n);
+        }
+    }
+    let bytes = serde_json::to_vec(&PlanBinding { kind: "plan".into(), plan: plan.into(), sha256: sha256.into(), at: now }).map_err(|e| e.to_string())?;
+    s.put(&name, &bytes)
+}
+
+/// Take a plan's binding (an elevated `apply`): there, of this plan, the same SHA-256 as the file
+/// being applied, not past its life and not stamped ahead of the clock; consumed (deleted) before
+/// anything is done. Err in words when any of that fails: the plan is not the one bound.
+pub fn take_plan(s: &dyn Store, plan: &str, sha256: &str, now: i64) -> Result<(), String> {
+    let name = binding_name(plan).ok_or("not a plan id")?;
+    let found = s.list()?.into_iter().find(|(n, _)| *n == name).ok_or("no binding of this plan")?;
+    let b: PlanBinding = serde_json::from_slice(&found.1).map_err(|_| "a binding that is not one")?;
+    if b.kind != "plan" || b.plan != plan || b.sha256 != sha256 || expired(b.at, now) || ahead(b.at, now) {
+        return Err("the plan is not the one bound".into());
+    }
+    s.delete(&name)
 }
 
 /// A `task-undo` item that switches its task back on: with the helper's record of that off,

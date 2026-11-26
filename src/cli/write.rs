@@ -2,23 +2,29 @@
 //! <id>` (the family's contract 2, writer rules F17, F19-F23). It switches this user's own entries
 //! exactly as the window's switch does, and nothing else:
 //!
-//! - ROUTES: only the window's direct routes (`changes::route` answering `Direct`: this user's Run
-//!   key and Startup folder through Windows' own StartupApproved switch under HKCU, this user's own
-//!   logon tasks through their Enabled flag). Everything the window sends to its admin helper is
-//!   planned as `needs_admin` and never done; the command line has no route to the helper and never
-//!   elevates, also from an elevated shell. The PC the writer changes is `direct::Direct`: the
-//!   read-only PC with exactly one batch's switches let through.
+//! - ROUTES: the window's direct routes (`changes::route` answering `Direct`: this user's Run key
+//!   and Startup folder through Windows' own StartupApproved switch under HKCU, this user's own
+//!   logon tasks through their Enabled flag). What the window sends to its admin helper (HKLM Run
+//!   and Run32, the common Startup folder, other tasks, services) is done ONLY from a shell the
+//!   person already elevated (LOOSEN Q5, the owner's direction of 2026-11-25), by the helper's own
+//!   job run in this process (`elevated.rs`: the helper's request codec and `Job::act`, its
+//!   admin-only records of task switch-offs included); unelevated it is planned as `needs_admin`
+//!   and never done. The command line never raises its rights and has no route to the helper's
+//!   process or pipe. The PC the writer changes is `direct::Direct`: the read-only PC with exactly
+//!   one batch's switches let through.
 //! - KEYS ARE ROUTES: every `<key>` selects an entry of a FRESH scan (the one `list` prints), by its
 //!   exact key or by its index (`n3`) bound to the listing it came from (`--list <list id>`: the
 //!   id hashes every key read, in order, keyed with this PC's and this account's ids so it says
 //!   nothing about a masked name to anyone without them). Typed text never reaches a registry or
 //!   task call: the switch acts on the entry's own identity as the scan read it.
-//! - OFF is the safe direction and is the window's switch-off. ON (F21) is allowed ONLY to undo
-//!   VibeBoot's own journaled switch-off of that very entry (a sound record of this PC naming this
-//!   entry by its location and identity) while it is exactly as that record left it (`basis:
-//!   undo`, made as the Journal Undo is: `switch::undo`); anything else is `needs_window`, however
-//!   it is signed (a signed launcher runs whatever it is told, and a signature can be bought).
-//! - A task is this user's own for the command line only by its principal's SID (`own_by_sid`).
+//! - OFF and ON are the window's switch (window parity, the owner's direction of 2026-11-25): any
+//!   entry the window lets the person switch, the command line switches the same way
+//!   (`changes::route`, as the window's `flip`), the engine's own refusals kept (Windows' own
+//!   entries, an unchecked signer, off-only entries). A switch-on that undoes VibeBoot's own
+//!   journaled switch-off of that very entry, while it is exactly as that record left it, is made
+//!   as the Journal Undo is (`basis: undo`, `switch::undo`, the record marked undone).
+//! - A task is this user's own for the direct route only by its principal's SID (`own_by_sid`); one
+//!   the engine calls this user's by a bare account name goes the helper's way (elevated shell).
 //! - THE STATE IS BOUND: a plan saves, per row, what the row was planned on: the switch request
 //!   (bound to the entry's definition, as every switch of the window is) and the live state it saw
 //!   (`Live`: a Run value's type and data and its StartupApproved value; a Startup file's identity,
@@ -38,12 +44,13 @@
 //!   journal, started before the first change, done after), `<id>.lock` held while it runs. A plan
 //!   expires 24 hours after it was made; plan files go after 30 days.
 
+use super::elevated::{self, Job};
 use super::{APP, Masker, STATE_CAP, Scanned, Services, StateFile, data_word, escape_hidden, read_state, scan_pc, why_code, why_not_word, window_files};
 use crate::autostart::def::{self, Def, Fresh};
 use crate::autostart::journal::{self, Journal, Owner, Record, Status};
 use crate::autostart::pc::Pc;
 use crate::autostart::switch::{self, Request};
-use crate::autostart::{Entry, FileKey, FileState, Hive, Ident, Location, approved};
+use crate::autostart::{Entry, FileKey, FileState, Ident, Location, approved};
 use crate::changes::{self, Route};
 use crate::cli_core::{self as core, Failure, J, Outcome, Usage};
 use crate::cli_guard as guard;
@@ -234,23 +241,30 @@ pub enum Live {
     /// A file in this user's Startup folder: its identity (volume serial, file id), size, last
     /// write, and its StartupApproved value.
     StartupFile { serial: u64, id: String, size: u64, written: u64, approved: Option<Raw> },
-    /// This user's own task: its Enabled flag and the SHA-256 of its definition (its XML).
+    /// A task (this user's own, or from an elevated shell any the helper switches): its Enabled
+    /// flag and the SHA-256 of its definition (its XML).
     Task { enabled: bool, definition: String },
+    /// A service (elevated shell only): its start type, its delayed flag, and the SHA-256 of what
+    /// it runs and as whom (its ImagePath and account, each with its length).
+    Service { start: u32, delayed: bool, definition: String },
 }
 
-fn approved_raw(pc: &dyn Pc, sub: approved::Sub, name: &[u16]) -> Result<Option<Raw>, String> {
-    Ok(crate::autostart::pc::value(pc, Hive::User, &sub.path(), name)?.map(|(k, b)| Raw { value_type: k, bytes: hex(&b) }))
+/// The entry's StartupApproved value under its own hive (HKCU for this user's, HKLM for
+/// everyone's).
+fn approved_raw(pc: &dyn Pc, loc: Location, name: &[u16]) -> Result<Option<Raw>, String> {
+    let (hive, sub) = loc.approved().ok_or("no switch")?;
+    Ok(crate::autostart::pc::value(pc, hive, &sub.path(), name)?.map(|(k, b)| Raw { value_type: k, bytes: hex(&b) }))
 }
 
-/// The live state of a direct route's entry now; None: it is gone; Err: it could not be read.
+/// The live state of an entry with a switch now; None: it is gone; Err: it could not be read.
 pub fn live(pc: &dyn Pc, loc: Location, ident: &Ident) -> Result<Option<Live>, String> {
     match (loc, ident) {
-        (Location::RunUser, Ident::Value { name }) => {
+        (Location::RunUser | Location::RunMachine | Location::RunMachine32, Ident::Value { name }) => {
             let (hive, path) = loc.reg().ok_or("no key")?;
             let Some((kind, data)) = crate::autostart::pc::value(pc, hive, path, name)? else { return Ok(None) };
-            Ok(Some(Live::RunValue { value_type: kind, value: hex(&data), approved: approved_raw(pc, approved::Sub::Run, name)? }))
+            Ok(Some(Live::RunValue { value_type: kind, value: hex(&data), approved: approved_raw(pc, loc, name)? }))
         }
-        (Location::StartupUser, Ident::File { name, .. }) => {
+        (Location::StartupUser | Location::StartupCommon, Ident::File { name, .. }) => {
             let path = switch::startup_path(pc, loc, name).ok_or("not a startup file name")?;
             let f = pc.file(&path);
             match f.state {
@@ -259,12 +273,20 @@ pub fn live(pc: &dyn Pc, loc: Location, ident: &Ident) -> Result<Option<Live>, S
                 FileState::Unknown(w) => return Err(w),
             }
             let k = f.key.filter(FileKey::usable).ok_or("its identity could not be read")?;
-            Ok(Some(Live::StartupFile { serial: k.serial, id: hex(&k.id), size: k.size, written: k.written, approved: approved_raw(pc, approved::Sub::StartupFolder, name)? }))
+            Ok(Some(Live::StartupFile { serial: k.serial, id: hex(&k.id), size: k.size, written: k.written, approved: approved_raw(pc, loc, name)? }))
         }
         (Location::LogonTask, Ident::Task { path }) => Ok(pc.task(path)?.map(|t| {
             let mut h = def::Sha256::new();
             h.update(t.xml.as_bytes());
             Live::Task { enabled: t.enabled, definition: hex(&h.finish()) }
+        })),
+        (Location::Service, Ident::Service { name }) => Ok(pc.service(name)?.map(|s| {
+            let mut h = def::Sha256::new();
+            for part in [s.binary.as_bytes(), s.account.as_bytes()] {
+                h.update(&(part.len() as u64).to_le_bytes());
+                h.update(part);
+            }
+            Live::Service { start: s.start, delayed: s.delayed, definition: hex(&h.finish()) }
         })),
         _ => Err("not a route the command line switches".into()),
     }
@@ -279,7 +301,6 @@ pub enum RowResult {
     Change,
     Already,
     NeedsAdmin,
-    NeedsWindow,
     NotFound,
     Refused,
 }
@@ -290,7 +311,6 @@ impl RowResult {
             RowResult::Change => "change",
             RowResult::Already => "already",
             RowResult::NeedsAdmin => "needs_admin",
-            RowResult::NeedsWindow => "needs_window",
             RowResult::NotFound => "not_found",
             RowResult::Refused => "refused",
         }
@@ -298,7 +318,8 @@ impl RowResult {
 }
 
 /// A row judged: what it comes to and why, and for a change the switch, the reading it is bound
-/// to (the record keeps both bindings), the live state, and what a switch-on rests on.
+/// to (the record keeps both bindings), the live state, what a switch-on rests on, and the
+/// helper's job when the change is the helper's (made in-process from an elevated shell).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judged {
     pub result: RowResult,
@@ -308,11 +329,12 @@ pub struct Judged {
     pub live: Option<Live>,
     pub basis: Option<&'static str>,
     pub undo_of: Option<String>,
+    pub job: Option<Job>,
 }
 
 impl Judged {
     fn no(result: RowResult, why: &'static str) -> Judged {
-        Judged { result, why: Some(why), req: None, read: None, live: None, basis: None, undo_of: None }
+        Judged { result, why: Some(why), req: None, read: None, live: None, basis: None, undo_of: None, job: None }
     }
 }
 
@@ -322,8 +344,8 @@ pub fn sound_record(r: &Record) -> bool {
     crate::autostart::entry_key(r.location, &r.ident) == r.key
 }
 
-/// The journal record a switch-on of `e` undoes (F21, the only ground for a switch-on: basis
-/// undo), or why there is none (`needs_window`): this PC's newest done record of the entry must be
+/// The journal record a switch-on of `e` undoes (`basis: undo`, made as the Journal Undo is), or
+/// why there is none (then the switch-on is the window's plain switch): this PC's newest done record of the entry must be
 /// sound and name this very entry (its location and identity, not only its key), be VibeBoot's own
 /// switch-off (no undo itself), still be undoable by the journal's rule, and the entry's data now
 /// must be exactly what that record wrote. Its Undo request and the reading the window's Journal
@@ -360,8 +382,9 @@ fn own_by_sid(pc: &dyn Pc, ident: &Ident, sid: &str) -> bool {
 
 /// What judging a row needs beside the row: the PC it reads, now (FILETIME, for Task Manager's
 /// bytes), the journal as it stands after this command settled its orphans (None: it cannot be
-/// read, so no switch-on rests on it), this PC's MachineGuid, this account's SID, and whether the
-/// journal is shared by accounts (a portable copy).
+/// read, so no switch-on is made as an undo), this PC's MachineGuid, this account's SID, whether
+/// the journal is shared by accounts (a portable copy), and whether the shell is elevated (the
+/// helper's routes are done in-process then, else `needs_admin`).
 #[derive(Clone, Copy)]
 pub struct Rules<'a> {
     pub pc: &'a dyn Pc,
@@ -370,54 +393,71 @@ pub struct Rules<'a> {
     pub guid: &'a str,
     pub sid: &'a str,
     pub shared: bool,
+    pub elevated: bool,
 }
 
 /// One row by the rules (the same at plan and at apply): already that way; no route (the window's
-/// reason); the admin helper's (`needs_admin`, never done here: a task counts as this user's own
-/// only by its principal's SID); the window's direct route; a switch-on only as the undo of
-/// VibeBoot's own switch-off (`undo_basis`), else `needs_window`; then the live state it is bound
-/// to.
+/// reason); the window's direct route (a task counts as this user's own only by its principal's
+/// SID), a switch-on made as the undo of VibeBoot's own switch-off when there is one
+/// (`undo_basis`), else as the window's plain switch; the helper's routes (`needs_admin`
+/// unelevated; from an elevated shell the helper's job, a service switched back on to what the
+/// journal or its own note recorded, as the window's `flip`); then the live state it is bound to.
 pub fn judge(rules: &Rules, e: &Entry, f: &Facts, on: bool) -> Judged {
-    let Rules { pc, now_ft, journal: j, guid, sid, shared } = *rules;
+    let Rules { pc, now_ft, journal: j, guid, sid, shared, elevated } = *rules;
     if e.anonymous() {
         return Judged::no(RowResult::Refused, "no_switch");
     }
     if e.switch.on() == Some(on) {
         return Judged::no(RowResult::Already, "already");
     }
-    let req = match changes::route(e, f, on, now_ft) {
-        Route::Admin(..) => return Judged::no(RowResult::NeedsAdmin, "needs_admin"),
+    let (req, job) = match changes::route(e, f, on, now_ft) {
+        Route::Admin(job, req) => (req, Some(job)),
         Route::Not(_) => {
             let why = super::no_route_why(e, f, on);
             return Judged::no(if why == "already" { RowResult::Already } else { RowResult::Refused }, why);
         }
-        Route::Direct(req) => req,
+        Route::Direct(req) => {
+            // The window's direct routes; this user's own task by its SID only. A task the engine
+            // calls this user's by a bare account name is the helper's (`task-set`) here.
+            let own_task = e.location == Location::LogonTask && e.task.as_ref().is_some_and(|t| t.own) && own_by_sid(pc, &e.ident, sid);
+            let direct = matches!(e.location, Location::RunUser | Location::StartupUser) || own_task;
+            (req, if direct { None } else { elevated::job_for(e.location, false) })
+        }
     };
-    // The window's direct routes, and nothing else; this user's own task by its SID only.
-    let own_task = e.location == Location::LogonTask && e.task.as_ref().is_some_and(|t| t.own) && own_by_sid(pc, &e.ident, sid);
-    if !matches!(e.location, Location::RunUser | Location::StartupUser) && !own_task {
+    if job.is_some() && !elevated {
         return Judged::no(RowResult::NeedsAdmin, "needs_admin");
     }
     if req.def == switch::UNBOUND {
         return Judged::no(RowResult::Refused, "not_read_in_time");
     }
-    let (req, read, basis, undo_of) = if on {
-        match undo_basis(e, j, guid, shared) {
+    let Some(reading) = changes::reading(e) else { return Judged::no(RowResult::Refused, "unreadable") };
+    let (req, read, basis, undo_of) = match (on, job) {
+        // The direct route's switch-on: the undo of VibeBoot's own switch-off when there is one.
+        (true, None) => match undo_basis(e, j, guid, shared) {
             Ok((id, ureq, uread)) => (ureq, uread, Some("undo"), Some(id)),
-            Err(why) => return Judged::no(RowResult::NeedsWindow, why),
+            Err(_) => (req, reading, None, None),
+        },
+        // A service switched back on goes back to what the journal recorded (its delayed flag
+        // included), else to what VibeBoot's note in its key says: the window's `flip` (FS8).
+        (true, Some(_)) => {
+            let mut req = req;
+            if let switch::Data::ServiceStart { start: 2, .. } = req.new {
+                if let Some(back) = j.and_then(|j| j.recorded_before(guid, &e.key, &req.old)) {
+                    req.new = back;
+                } else if let Some(delayed) = e.service.as_ref().and_then(|s| s.was_delayed) {
+                    req.new = switch::Data::ServiceStart { start: 2, delayed };
+                }
+            }
+            (req, reading, None, None)
         }
-    } else {
-        match changes::reading(e) {
-            Some(r) => (req, r, None, None),
-            None => return Judged::no(RowResult::Refused, "unreadable"),
-        }
+        (false, _) => (req, reading, None, None),
     };
     let live = match live(pc, e.location, &e.ident) {
         Ok(Some(l)) => l,
         Ok(None) => return Judged::no(RowResult::Refused, "gone"),
         Err(_) => return Judged::no(RowResult::Refused, "unreadable"),
     };
-    Judged { result: RowResult::Change, why: None, req: Some(req), read: Some(read), live: Some(live), basis, undo_of }
+    Judged { result: RowResult::Change, why: None, req: Some(req), read: Some(read), live: Some(live), basis, undo_of, job }
 }
 
 // ---------- the plan file ----------
@@ -443,6 +483,10 @@ pub struct Row {
     pub undo_of: Option<String>,
     /// The entry's switch data when planned (shown as `from` for a row that is no change).
     pub data: Option<switch::Data>,
+    /// The helper's job (its name) for a change made in-process from an elevated shell; None for
+    /// the window's direct route (and in a plan file of an older build).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 /// A plan as the plans folder keeps it.
@@ -463,7 +507,9 @@ pub struct PlanFile {
 
 /// A plan file as this build writes it: its own id, at most 64 rows, every change row whole (its
 /// switch well formed, at its location, with its bindings and its live state), every location a
-/// direct route's for a change. Anything else is not taken.
+/// direct route's for a change, or the helper's job for that location (an elevated shell's plan).
+/// Anything else is not taken. (Apply judges every row again anyway: an elevated row of a plan
+/// applied unelevated is `needs_admin`.)
 fn sound(p: &PlanFile, id: &str) -> bool {
     p.app == APP.name
         && p.format == PLAN_FORMAT
@@ -471,8 +517,11 @@ fn sound(p: &PlanFile, id: &str) -> bool {
         && plan_time(id) == Some(p.made_ms)
         && p.rows.len() <= MAX_KEYS
         && p.rows.iter().all(|r| {
-            r.result != RowResult::Change
-                || matches!((&r.req, r.location, &r.def, &r.core, &r.live), (Some(q), Some(l), Some(_), Some(_), Some(_)) if q.location == l && switch::well_formed(q).is_ok() && matches!(l, Location::RunUser | Location::StartupUser | Location::LogonTask))
+            let place = |l: Location| match r.job.as_deref() {
+                None => matches!(l, Location::RunUser | Location::StartupUser | Location::LogonTask),
+                Some(name) => Job::from_name(name).is_some_and(|j| elevated::job_for(l, false) == Some(j)),
+            };
+            r.result != RowResult::Change || matches!((&r.req, r.location, &r.def, &r.core, &r.live), (Some(q), Some(l), Some(_), Some(_), Some(_)) if q.location == l && switch::well_formed(q).is_ok() && place(l))
         })
 }
 
@@ -671,8 +720,10 @@ fn status_of(o: &switch::Outcome) -> Status {
     }
 }
 
-/// The writes one batch may make: each change's StartupApproved value or task, exactly.
-fn allow_of(reqs: &[&Request]) -> Allow {
+/// The writes one batch may make: each change's StartupApproved value or task, exactly; and only
+/// for the helper's rows of an elevated shell (`machine`: their own requests, never the direct
+/// ones), each HKLM StartupApproved value and service, exactly.
+fn allow_of(reqs: &[&Request], machine: &[&Request]) -> Allow {
     let mut a = Allow::none();
     for r in reqs {
         match (r.location, &r.ident) {
@@ -682,13 +733,67 @@ fn allow_of(reqs: &[&Request]) -> Allow {
             _ => {}
         }
     }
+    for r in machine {
+        match (r.location, &r.ident) {
+            (Location::RunMachine, Ident::Value { name }) => a.machine.push((approved::Sub::Run, name.clone())),
+            (Location::RunMachine32, Ident::Value { name }) => a.machine.push((approved::Sub::Run32, name.clone())),
+            (Location::StartupCommon, Ident::File { name, .. }) => a.machine.push((approved::Sub::StartupFolder, name.clone())),
+            (Location::Service, Ident::Service { name }) => a.services.push(name.clone()),
+            (Location::LogonTask, Ident::Task { path }) => a.tasks.push(path.clone()),
+            _ => {}
+        }
+    }
     a
 }
 
-/// The change itself, as the window's `Ctx::act`: a Journal Undo through `switch::undo`, in an
-/// Undo's words; any other through `switch::apply`.
+/// The change itself, as the window makes it: a direct change as the window's `Ctx::act` (a
+/// Journal Undo through `switch::undo`, any other through `switch::apply`); a helper's change is
+/// never made here one by one (`act_batch` runs those by job, as the helper does).
 fn act(pc: &dyn Pc, req: &Request, undo: bool) -> switch::Outcome {
     if undo { switch::for_undo(switch::undo(pc, req)) } else { switch::apply(pc, req) }
+}
+
+/// One item of a batch about to be made: its request, whether it is an Undo, and the helper's job
+/// when it is the helper's (an elevated shell's row).
+struct Item<'a> {
+    req: &'a Request,
+    undo: bool,
+    job: Option<Job>,
+}
+
+/// A batch's changes made in the window's order, one outcome per item in the items' order: the
+/// direct changes first, one by one (the window's `Ctx::run`), then the helper's in its job order
+/// (startup entries, tasks, services: `changes::Queue::jobs`), each job's items through the
+/// helper's own work (`elevated::run`: its request codec and `Job::act`, records in `kept`), an
+/// Undo's outcome in an Undo's words as the window words it. `first` runs after the first change
+/// (the dev pause).
+fn act_batch(pc: &dyn Pc, kept: &elevated::Kept, items: &[Item], first: &dyn Fn()) -> Vec<switch::Outcome> {
+    let mut out: Vec<Option<switch::Outcome>> = vec![None; items.len()];
+    let mut made = 0usize;
+    for (k, it) in items.iter().enumerate().filter(|(_, it)| it.job.is_none()) {
+        out[k] = Some(act(pc, it.req, it.undo));
+        made += 1;
+        if made == 1 {
+            first();
+        }
+    }
+    let mut jobs: Vec<Job> = items.iter().filter_map(|it| it.job).collect();
+    jobs.sort_by_key(|j| elevated::rank(*j));
+    jobs.dedup();
+    for job in jobs {
+        let at: Vec<usize> = (0..items.len()).filter(|&k| items[k].job == Some(job)).collect();
+        for chunk in at.chunks(elevated::MAX_ITEMS) {
+            let reqs: Vec<Request> = chunk.iter().map(|&k| items[k].req.clone()).collect();
+            for (&k, o) in chunk.iter().zip(elevated::run(job, pc, &**kept, &reqs)) {
+                out[k] = Some(if items[k].undo { switch::for_undo(o) } else { o });
+                made += 1;
+                if made == 1 {
+                    first();
+                }
+            }
+        }
+    }
+    out.into_iter().map(|o| o.unwrap_or_else(|| switch::Outcome::Refused(elevated::NOT_TAKEN.into()))).collect()
 }
 
 /// Live checks only: stay at a step a while (`VIBEBOOT_DEV_PAUSE=pending|change`), after saying
@@ -746,6 +851,12 @@ fn obj(pairs: Vec<(&str, J)>) -> J {
     J::obj(pairs)
 }
 
+/// How a planned change is made: `direct` (the window's own switch) or `elevated` (the window's
+/// admin helper's job, done in this elevated shell's process).
+fn route_word(by_job: bool) -> &'static str {
+    if by_job { "elevated" } else { "direct" }
+}
+
 // ---------- plan ----------
 
 pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
@@ -774,7 +885,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
             Given::Key(k) => (None, Some(k.clone())),
         };
         let at = key.as_deref().and_then(|k| sc.entries.iter().position(|e| !e.anonymous() && (e.key == k || escape_hidden(&e.key).0 == k)));
-        let blank = |result, why: &str, key: String, loc| Row { key, index: index.clone(), location: loc, name: String::new(), result, why: Some(why.into()), req: None, def: None, core: None, off_only: None, live: None, basis: None, undo_of: None, data: None };
+        let blank = |result, why: &str, key: String, loc| Row { key, index: index.clone(), location: loc, name: String::new(), result, why: Some(why.into()), req: None, def: None, core: None, off_only: None, live: None, basis: None, undo_of: None, data: None, job: None };
         let Some(i) = at else {
             let k = key.unwrap_or_default();
             let loc = location_of(&k);
@@ -793,7 +904,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
             rows.push(Row { name: e.name.clone(), ..blank(RowResult::Refused, "duplicate", e.key.clone(), Some(e.location)) });
             continue;
         }
-        let rules = Rules { pc: &*pc, now_ft, journal: journal.as_ref(), guid: &guid, sid: &account.sid, shared: svc.setup.portable.is_some() };
+        let rules = Rules { pc: &*pc, now_ft, journal: journal.as_ref(), guid: &guid, sid: &account.sid, shared: svc.setup.portable.is_some(), elevated: svc.elevated == Some(true) };
         let jd = judge(&rules, e, &facts_at(&sc, i), a.on);
         rows.push(Row {
             key: e.key.clone(),
@@ -810,6 +921,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
             basis: jd.basis.map(str::to_string),
             undo_of: jd.undo_of,
             data: e.data.clone(),
+            job: jd.job.map(|j| j.name().to_string()),
         });
     }
     let plans = match plans_folder(svc, true) {
@@ -823,6 +935,14 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
         Ok(b) if b.len() as u64 <= PLAN_CAP => b,
         _ => return Outcome::fail(Failure::new("io", "The plan could not be saved.")),
     };
+    // BOOTP-N-1: a plan with any machine-wide row (only an elevated shell plans one) is bound in
+    // the helper's admin-only store before its file is saved: the elevated apply takes only a plan
+    // whose exact bytes were bound, so no program of the account can write one it would take.
+    if file.rows.iter().any(|r| r.job.is_some())
+        && let Err(e) = elevated::bind_plan(&(svc.kept)(), &id, &body, now_ms / 1000)
+    {
+        return Outcome::fail(Failure::refused("The plan's machine-wide rows could not be bound in VibeBoot's administrator-only records, so nothing was planned.", "plan_unbound").with_detail(crate::autostart::text::clean_max(&e, 200)));
+    }
     // Written whole by the held folder's writer, never replacing (the id is new).
     if let Err(e) = plans.write(&format!("{id}.json"), &body, false) {
         return Outcome::fail(Failure::new("io", "The plan could not be saved.").with_path(plans.path()).with_detail(e.word()));
@@ -848,6 +968,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
                 ("to", J::from(to)),
                 ("result", J::from(r.result.word())),
                 ("why", J::from(r.why.clone())),
+                ("route", J::from((r.result == RowResult::Change).then(|| route_word(r.job.is_some())))),
                 ("basis", J::from(r.basis.clone())),
                 ("undo_of", J::from(r.undo_of.clone())),
             ]);
@@ -885,7 +1006,6 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
                         ("change", J::from(change)),
                         ("already", J::from(count(RowResult::Already))),
                         ("needs_admin", J::from(count(RowResult::NeedsAdmin))),
-                        ("needs_window", J::from(count(RowResult::NeedsWindow))),
                         ("not_found", J::from(count(RowResult::NotFound))),
                         ("refused", J::from(count(RowResult::Refused))),
                     ]),
@@ -969,15 +1089,18 @@ fn claim(plans: guard::OwnFolder, id: &str, batch: &str, j: &Journal) -> Result<
 }
 
 /// Whether a fresh judgement of a row is the saved one: both a change, the same switch (its
-/// location, entry, binding, old data and direction; an Undo's exactly), the same reading, the
-/// same live state, the same ground for a switch-on.
+/// location, entry, binding, old data and direction; an Undo's and a service's exactly), the same
+/// reading, the same live state, the same ground for a switch-on, the same route (direct, or the
+/// same helper job).
 fn same(row: &Row, fresh: &Judged) -> bool {
+    let exact = row.undo_of.is_some() || row.location == Some(Location::Service);
     let reqs = match (&row.req, &fresh.req) {
-        (Some(a), Some(b)) => a.location == b.location && a.ident == b.ident && a.def == b.def && a.old == b.old && a.new.on() == b.new.on() && (row.undo_of.is_none() || a.new == b.new),
+        (Some(a), Some(b)) => a.location == b.location && a.ident == b.ident && a.def == b.def && a.old == b.old && a.new.on() == b.new.on() && (!exact || a.new == b.new),
         _ => false,
     };
     let read = fresh.read.as_ref().is_some_and(|r| Some(r.def) == row.def && Some(r.core) == row.core && r.off_only == row.off_only);
-    row.result == RowResult::Change && fresh.result == RowResult::Change && reqs && read && row.live == fresh.live && row.basis.as_deref() == fresh.basis && row.undo_of == fresh.undo_of
+    let job = row.job.as_deref() == fresh.job.map(Job::name);
+    row.result == RowResult::Change && fresh.result == RowResult::Change && reqs && read && row.live == fresh.live && row.basis.as_deref() == fresh.basis && row.undo_of == fresh.undo_of && job
 }
 
 /// One row of an apply or undo, as made.
@@ -1041,7 +1164,6 @@ fn finish(what: &str, rows: &[Done], outcomes_written: bool) -> (String, Option<
             } else {
                 let state = match whys.iter().copied().collect::<Vec<_>>().as_slice() {
                     ["needs_admin"] => "needs_admin",
-                    [w] if is_window_word(w) => "needs_window",
                     _ => "not_done",
                 };
                 Some(Failure::refused("Nothing was done (see items).", state))
@@ -1055,11 +1177,6 @@ fn finish(what: &str, rows: &[Done], outcomes_written: bool) -> (String, Option<
 fn counts_of(out: &[Done]) -> J {
     let n = |f: &dyn Fn(&Done) -> bool| J::from(out.iter().filter(|d| f(d)).count());
     obj(vec![("done", n(&|d| d.done)), ("not_done", n(&|d| d.change && !d.done)), ("unchanged", n(&|d| !d.change))])
-}
-
-/// The switching-on rule's words (F21): the row is the window's.
-fn is_window_word(w: &str) -> bool {
-    matches!(w, "no_record" | "not_as_left" | "not_undoable" | "unsound" | "journal_unreadable" | "shared_journal")
 }
 
 pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
@@ -1105,6 +1222,15 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         Ok(c) => c,
         Err(f) => return Outcome::fail(f),
     };
+    // BOOTP-N-1: a machine-wide row comes ONLY from a plan an elevated `plan` bound in the
+    // helper's admin-only store, by these exact bytes; the binding is taken (consumed) here, in an
+    // elevated shell, before anything is done. A plan without such rows is re-judged without the
+    // elevated routes whatever the shell is, so no row of it can become machine-wide.
+    let bound = plan.rows.iter().any(|r| r.job.is_some());
+    let elevated_rows = bound && svc.elevated == Some(true);
+    if elevated_rows && let Err(e) = elevated::take_plan(&(svc.kept)(), id, &bytes, now_ms / 1000) {
+        return Outcome::fail(Failure::refused("That plan's machine-wide rows are not the ones an elevated plan bound in VibeBoot's administrator-only records (the file was changed, or never bound), so nothing was changed.", "plan_unbound").with_detail(crate::autostart::text::clean_max(&e, 200)));
+    }
     // Every row read and planned again by the same rules, on a fresh scan.
     let sc = scan_now(svc, &pc, &guid);
     let now_ft = pc.now();
@@ -1115,6 +1241,8 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         /// The fresh entry's key and name: what the journal record shows.
         key: String,
         name: String,
+        /// The helper's job (an elevated shell's row), None for a direct one.
+        job: Option<Job>,
     }
     let mut out: Vec<Done> = Vec::new();
     let mut go: Vec<Go> = Vec::new();
@@ -1146,7 +1274,7 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
             continue;
         };
         let e = &sc.entries[i];
-        let rules = Rules { pc: &*pc, now_ft, journal: Some(&j0), guid: &guid, sid: &account.sid, shared: svc.setup.portable.is_some() };
+        let rules = Rules { pc: &*pc, now_ft, journal: Some(&j0), guid: &guid, sid: &account.sid, shared: svc.setup.portable.is_some(), elevated: elevated_rows };
         let fresh = judge(&rules, e, &facts_at(&sc, i), plan.on);
         let q = row.req.as_ref().expect("a sound plan's change row has its switch");
         let shown = Done { from: Some(data_word(&q.old)), to: Some(data_word(&q.new)), ..base };
@@ -1161,7 +1289,7 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         };
         slot.push(out.len());
         out.push(Done { why: None, ..shown });
-        go.push(Go { row: n, req, read, key: e.key.clone(), name: e.name.clone() });
+        go.push(Go { row: n, req, read, key: e.key.clone(), name: e.name.clone(), job: fresh.job });
     }
     let mk = Masker::new(private, &account, &(svc.profiles)(&*pc));
     let mut written = true;
@@ -1180,14 +1308,13 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
             return Outcome::fail(Failure::new("io", "The plan could not be marked as applied, so nothing was changed."));
         }
         dev_pause(svc, "pending");
-        let reqs: Vec<&Request> = go.iter().map(|g| &g.req).collect();
-        let direct = (svc.direct)(allow_of(&reqs));
+        let reqs: Vec<&Request> = go.iter().filter(|g| g.job.is_none()).map(|g| &g.req).collect();
+        let machine: Vec<&Request> = go.iter().filter(|g| g.job.is_some()).map(|g| &g.req).collect();
+        let direct = (svc.direct)(allow_of(&reqs, &machine));
+        let todo: Vec<Item> = go.iter().map(|g| Item { req: &g.req, undo: plan.rows[g.row].undo_of.is_some(), job: g.job }).collect();
+        let outcomes = act_batch(&*direct, &(svc.kept)(), &todo, &|| dev_pause(svc, "change"));
         let mut finished: Vec<Record> = Vec::new();
-        for (k, (g, rec)) in go.iter().zip(&recs).enumerate() {
-            let o = act(&*direct, &g.req, plan.rows[g.row].undo_of.is_some());
-            if k == 0 {
-                dev_pause(svc, "change");
-            }
+        for (k, (rec, o)) in recs.iter().zip(outcomes).enumerate() {
             let d = &mut out[slot[k]];
             d.record = Some(rec.id.clone());
             d.done = o == switch::Outcome::Done;
@@ -1256,8 +1383,11 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
         BTreeSet::new()
     };
     let batch = new_batch_id(now_s);
+    let elevated_shell = svc.elevated == Some(true);
+    let kept = (svc.kept)();
+    let mut marks: Vec<Option<String>> = Vec::new();
     let mut out: Vec<Done> = Vec::new();
-    let mut go: Vec<(usize, Request, Fresh, &Record)> = Vec::new();
+    let mut go: Vec<(usize, Request, Fresh, &Record, Option<Job>)> = Vec::new();
     for r in &todo {
         let base = Done { change: true, key: Some(r.key.clone()), name: r.name.clone(), location: Some(r.location), from: Some(data_word(&r.new)), to: Some(data_word(&r.old)), done: false, why: None, record: None, of: Some(r.id.clone()) };
         // A record whose key is not its own identity's names two entries: never acted on.
@@ -1265,8 +1395,12 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
             out.push(Done { why: Some("unsound".into()), ..base });
             continue;
         }
+        // The window's `undo_items`: direct for this user's own entries, else the helper's job
+        // for the record's place (a task's is task-undo), done in-process from an elevated shell
+        // only, else needs_admin.
         let direct = matches!(r.location, Location::RunUser | Location::StartupUser) || (r.location == Location::LogonTask && own_tasks.contains(&r.key));
-        if !direct {
+        let job = if direct { None } else { elevated::job_for(r.location, true) };
+        if !direct && (job.is_none() || !elevated_shell) {
             out.push(Done { why: Some("needs_admin".into()), ..base });
             continue;
         }
@@ -1274,28 +1408,46 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
             out.push(Done { why: Some("changed".into()), ..base });
             continue;
         };
+        // BOOTP-N-2: a machine-wide undo rests on admin-side evidence, never on the journal's word
+        // (any program of the account can write the journal): else no_record, nothing done.
+        let mark = match job.map(|jb| elevated::evidence(&*pc, &kept, jb, &req, elevated::now())) {
+            Some(Err(why)) => {
+                out.push(Done { why: Some(why.into()), ..base });
+                continue;
+            }
+            Some(Ok(m)) => m,
+            None => None,
+        };
         // An Undo's own record keeps the change's bindings as they were (the window's rule).
         let read = Fresh { def: r.def.unwrap_or(req.def), core: r.core.unwrap_or(req.def), off_only: None };
-        go.push((out.len(), req, read, *r));
+        go.push((out.len(), req, read, *r, job));
+        marks.push(mark);
         out.push(base);
     }
     let mk = Masker::new(private, &account, &(svc.profiles)(&*pc));
     let mut written = true;
     if !go.is_empty() {
         let b = Batch { id: &batch, now_s, guid: &guid };
-        let recs: Vec<Record> = go.iter().enumerate().map(|(k, (_, req, read, r))| b.record(k + 1, &r.key, &r.name, req, read, Some(r.id.clone()))).collect();
+        let recs: Vec<Record> = go.iter().enumerate().map(|(k, (_, req, read, r, _))| b.record(k + 1, &r.key, &r.name, req, read, Some(r.id.clone()))).collect();
         if let Err(f) = write_pending(svc, &batch, &recs) {
             return Outcome::fail(f);
         }
         dev_pause(svc, "pending");
-        let reqs: Vec<&Request> = go.iter().map(|(_, q, _, _)| q).collect();
-        let direct = (svc.direct)(allow_of(&reqs));
+        let reqs: Vec<&Request> = go.iter().filter(|g| g.4.is_none()).map(|g| &g.1).collect();
+        let machine: Vec<&Request> = go.iter().filter(|g| g.4.is_some()).map(|g| &g.1).collect();
+        let direct = (svc.direct)(allow_of(&reqs, &machine));
+        let todo: Vec<Item> = go.iter().map(|g| Item { req: &g.1, undo: true, job: g.4 }).collect();
+        let outcomes = act_batch(&*direct, &kept, &todo, &|| dev_pause(svc, "change"));
         let mut finished: Vec<Record> = Vec::new();
-        for (k, ((slot, req, _, _), rec)) in go.iter().zip(&recs).enumerate() {
-            let o = act(&*direct, req, true);
-            if k == 0 {
-                dev_pause(svc, "change");
+        for (k, (rec, o)) in recs.iter().zip(outcomes).enumerate() {
+            // A startup record the undo rested on is used once (a task's is marked by the
+            // helper's own `undo_on`).
+            if o == switch::Outcome::Done
+                && let Some(name) = &marks[k]
+            {
+                elevated::used(&kept, name, elevated::now());
             }
+            let slot = &go[k].0;
             let d = &mut out[*slot];
             d.record = Some(rec.id.clone());
             d.done = o == switch::Outcome::Done;
@@ -1325,6 +1477,32 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
         e => e,
     };
     Outcome { result: Some(result), error: err }
+}
+
+// ---------- list --mark-seen: the look the window records ----------
+
+/// What recording a look came to (`list --mark-seen`): recorded, or why not (a code).
+pub type Look = Result<(), &'static str>;
+
+/// Record this listing as a look at this PC, as every window scan does (`record_seen`:
+/// `Seen::record`, or `record_full` when every task was read, as an elevated shell reads them):
+/// every entry found and the places that answered (those that failed left out), at `now` (unix
+/// seconds). Only for a listing that is complete (`partial`: none); seen.json is written only
+/// under its lock across processes (`store_lock::update_locked`: read afresh, changed, written
+/// whole; the window's seen store takes the same lock), and a garbled one is refused, never
+/// repaired (`damaged`: the window keeps it aside on its next save).
+pub fn record_look(svc: &Services, guid: &str, now: i64, entries: &[Entry], answered: &[Location], every_task: bool) -> Look {
+    let keys: Vec<String> = entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect();
+    let full = every_task && answered.contains(&Location::LogonTask);
+    store_lock::update_locked::<crate::autostart::seen::Seen, (), ()>(&svc.local_data().join("seen.json"), store_lock::COMPANION_WAIT, STATE_CAP, |s| {
+        if full { s.record_full(guid, now, &keys, answered) } else { s.record(guid, now, &keys, answered) }
+        Ok(())
+    })
+    .map_err(|r| match r {
+        store_lock::Refused::Busy | store_lock::Refused::Declined(()) => "busy",
+        store_lock::Refused::Damaged => "damaged",
+        _ => "unwritable",
+    })
 }
 
 // ---------- history's batches ----------
