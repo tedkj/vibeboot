@@ -71,6 +71,13 @@ pub fn take_plan(kept: &Kept, plan: &str, bytes: &[u8], now: i64) -> Result<(), 
     crate::records::take_plan(&**kept, plan, &plan_sha(bytes), now)
 }
 
+/// The same match as `take_plan` with nothing consumed (`records::check_plan`): an elevated
+/// `apply` asks it before it reads the PC or judges a row, so an unbound plan is `plan_unbound`
+/// before any of its text could reach the document.
+pub fn check_plan(kept: &Kept, plan: &str, bytes: &[u8], now: i64) -> Result<(), String> {
+    crate::records::check_plan(&**kept, plan, &plan_sha(bytes), now).map(|_| ())
+}
+
 /// BOOTP-N-2: the admin-side evidence an elevated undo of a machine-wide record needs (the journal
 /// is in a folder any program of the account can write: its word alone never changes anything
 /// machine-wide). Only an undo that switches something back ON has any: an all-users startup

@@ -318,13 +318,22 @@ pub fn bind_plan(s: &dyn Store, plan: &str, sha256: &str, now: i64) -> Result<()
 /// being applied, not past its life and not stamped ahead of the clock; consumed (deleted) before
 /// anything is done. Err in words when any of that fails: the plan is not the one bound.
 pub fn take_plan(s: &dyn Store, plan: &str, sha256: &str, now: i64) -> Result<(), String> {
+    let name = check_plan(s, plan, sha256, now)?;
+    s.delete(&name)
+}
+
+/// The same compare as `take_plan` (there, of this plan, the same SHA-256, not past its life, not
+/// stamped ahead of the clock), with nothing deleted: an elevated `apply` asks it before it reads
+/// anything of the PC, so a plan nobody bound is refused before any row of it is judged. The
+/// binding's name when it holds.
+pub fn check_plan(s: &dyn Store, plan: &str, sha256: &str, now: i64) -> Result<String, String> {
     let name = binding_name(plan).ok_or("not a plan id")?;
     let found = s.list()?.into_iter().find(|(n, _)| *n == name).ok_or("no binding of this plan")?;
     let b: PlanBinding = serde_json::from_slice(&found.1).map_err(|_| "a binding that is not one")?;
     if b.kind != "plan" || b.plan != plan || b.sha256 != sha256 || expired(b.at, now) || ahead(b.at, now) {
         return Err("the plan is not the one bound".into());
     }
-    s.delete(&name)
+    Ok(name)
 }
 
 /// A `task-undo` item that switches its task back on: with the helper's record of that off,

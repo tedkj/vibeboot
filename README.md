@@ -84,7 +84,7 @@ deletes nothing.
 | `help` | Every command, option, default, example and result field |
 | `version` | The app, its version, the contract version (2) and `elevated` |
 | `list [--all] [--group sign_in\|tasks\|once\|services\|drivers] [--new] [--recent] [--filter text] [--limit 100] [--private] [--mark-seen]` | Everything that starts with this PC, as the window lists it: each entry's command line (as its shape), program file, signer, dates, whether it is new since the last look, and its switch (as codes: whether the window switches it without administrator rights). Microsoft's own entries are counted, not listed, unless `--all`; each place says whether it was read whole. `--mark-seen` records a complete listing as a look, as a scan in the window does |
-| `plan off\|on <key>... [--list <list id>] [--private]` | Plans switching 1 to 64 entries off or on (by the key or the index `list` printed; an index with that listing's `list_id`), saves the plan and changes nothing. Each row says its `route`: `direct` (this user's own entry) or `elevated` (the window's administrator step, in an elevated shell); everyone's entries in an unelevated shell are `needs_admin`. A switch-on of something VibeBoot itself switched off is made as the window's Undo (`basis: undo`) |
+| `plan off\|on <key>... [--list <list id>] [--private]` | Plans switching 1 to 64 entries off or on (by the key or the index `list` printed; an index with that listing's `list_id`), saves the plan and changes nothing. Each row says its `route`: `direct` (this user's own entry) or `elevated` (the window's administrator step, in an elevated shell); everyone's entries in an unelevated shell are `needs_admin`. A switch-on of something VibeBoot itself switched off, still exactly as that left it (its command too), is made as the window's Undo (`basis: undo`) |
 | `apply <plan id>` | Makes a plan's changes once, within 24 hours: each row read afresh and switched only when it is exactly as the plan saw it (else `changed`), each change journaled first in the window's journal |
 | `undo <batch> \| --record <id>` | Takes back a batch (the command line's or a window session's) or one record, as the window's Journal Undo does (everyone's entries from an elevated shell) |
 | `history [--limit 50] [--private]` | What VibeBoot switched on this PC before, newest first, by batch, whether each change can still be undone, and any change cut short |
@@ -98,9 +98,12 @@ reported (`not_opened`, `off_machine`) and never opened, so no server learns of 
 path through a link (a junction, a symbolic link), through a folder it may not look at, or to a
 cloud placeholder is not opened either. Signatures are checked by Windows: revocation lists and
 missing certificates come from Windows' cache only, and Windows' own automatic root-certificate
-update (not switched off) may contact ctldl.windowsupdate.com. Command lines come only as their
+update (not switched off) may contact ctldl.windowsupdate.com. Command lines come as their
 shape: the program, option names, local paths and short numbers, every other value hidden
-(`•••`), with `--private` too; what a COM handler loads, what a Windows program is handed and
+(`•••`). With `--private` they come as stored with only the values that look like secrets hidden
+(a password or token option's value, a password in a URL, `Password=X`); it cannot promise to catch
+every secret (one given by position or after a harmlessly named option, an encoded one, one in a
+URL's path), so read a line before you pass it on (`help` lists the rest). What a COM handler loads, what a Windows program is handed and
 the scanner's notes come as codes. Without `--private` it also withholds the profile folder's name in paths
 (`C:\Users\•••\...`), the account's and the profile folders' names as whole words anywhere else
 (entry names and keys included), accounts that are not well-known ones, and task authors written
@@ -112,7 +115,10 @@ Switching from a script: `list` prints each entry's `key` and `index` and the li
 Journal shows the same changes and its Undo takes them back too. A change's journal record is on
 disk before the change is made; a command killed half way leaves a pending record that the next
 `apply`, `undo` or `plan`, or the window, settles first, by what is there (`history` lists it
-meanwhile), so `undo <batch>` of a batch cut short works at once.
+meanwhile), so `undo <batch>` of a batch cut short works at once. When the window or another
+VibeBoot program holds the journal, `plan` plans on the journal as it stands and says how many
+records it left pending (`unsettled`); `apply` settles them first. A key that holds an account's
+name or a web address is masked (`key_masked`) and taken by its index.
 
 A real run (on an empty data folder):
 

@@ -367,6 +367,12 @@ fn undo_basis(e: &Entry, j: Option<&Journal>, guid: &str, shared: bool) -> Resul
     }
     let req = j.undo_request(&r.id).map_err(|_| "not_undoable")?;
     let read = Fresh { def: r.def.unwrap_or(req.def), core: r.core.unwrap_or(req.def), off_only: None };
+    // BOOTW-N-10: the whole entry as that record left it, not only its switch: an Undo is bound
+    // to the definition (what it runs) the record kept, so one whose command was rewritten since
+    // would be refused at apply (changed). It is the window's plain switch then.
+    if changes::reading(e).map(|now| now.def) != Some(read.def) {
+        return Err("not_as_left");
+    }
     Ok((r.id.clone(), req, read))
 }
 
@@ -507,7 +513,8 @@ pub struct PlanFile {
 
 /// A plan file as this build writes it: its own id, at most 64 rows, every change row whole (its
 /// switch well formed, at its location, with its bindings and its live state), every location a
-/// direct route's for a change, or the helper's job for that location (an elevated shell's plan).
+/// direct route's for a change, or the helper's job for that location (an elevated shell's plan),
+/// and every row's why one of `ITEM_WHY_VALUES` (a code, never text).
 /// Anything else is not taken. (Apply judges every row again anyway: an elevated row of a plan
 /// applied unelevated is `needs_admin`.)
 fn sound(p: &PlanFile, id: &str) -> bool {
@@ -516,6 +523,8 @@ fn sound(p: &PlanFile, id: &str) -> bool {
         && p.id == id
         && plan_time(id) == Some(p.made_ms)
         && p.rows.len() <= MAX_KEYS
+        // A row's why is one of the declared codes, never text (it is shown as it is).
+        && p.rows.iter().all(|r| r.why.as_deref().is_none_or(|w| super::ITEM_WHY_VALUES.contains(&w)))
         && p.rows.iter().all(|r| {
             let place = |l: Location| match r.job.as_deref() {
                 None => matches!(l, Location::RunUser | Location::StartupUser | Location::LogonTask),
@@ -629,6 +638,11 @@ fn orphans(j: &Journal, guid: &str, pc: &dyn Pc) -> Vec<Record> {
     })
 }
 
+/// `orphans` read through the writer's PC with no write let through (`Allow::none`).
+fn orphans_now(svc: &Services, j: &Journal, guid: &str) -> Vec<Record> {
+    orphans(j, guid, &*(svc.direct)(Allow::none()))
+}
+
 /// The first step of `plan`, `apply` and `undo` (F22): this PC's pending records whose program has
 /// ended are settled by what is there now, in their own write of the journal (only when there is
 /// one to settle; `settle_orphan` decides again under the lock), and then the journal is read
@@ -638,7 +652,7 @@ fn orphans(j: &Journal, guid: &str, pc: &dyn Pc) -> Vec<Record> {
 /// writable); nothing was changed.
 fn settle_first(svc: &Services, guid: &str) -> Result<(usize, Option<Journal>), Failure> {
     let Some(j) = journal_now(svc) else { return Ok((0, None)) };
-    let settled = orphans(&j, guid, &*(svc.direct)(Allow::none()));
+    let settled = orphans_now(svc, &j, guid);
     if settled.is_empty() {
         return Ok((0, Some(j)));
     }
@@ -859,13 +873,26 @@ fn route_word(by_job: bool) -> &'static str {
 
 // ---------- plan ----------
 
+/// What a plan row shows beside the plan file's row: the entry's command line as list shows it
+/// (and whether it was cut), and why a switch-on is no undo (`not_undo`).
+type RowShown = (Option<(String, bool)>, Option<&'static str>);
+
 pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     let pc = (svc.pc)();
     let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
     let account = pc.account();
     // Records a killed command left are settled first, so `plan on` judges the settled journal.
-    let (settled_n, journal) = match settle_first(svc, &guid) {
-        Ok(x) => x,
+    // BOOTW-N-11: a plan changes nothing, so a journal held by the window or another VibeBoot
+    // program (busy) does not refuse it: it plans on the journal as it stands and says how many
+    // such records it left pending (`unsettled`; apply settles them first and judges every row
+    // again).
+    let (settled_n, unsettled, journal) = match settle_first(svc, &guid) {
+        Ok((n, j)) => (n, 0, j),
+        Err(f) if f.code == "busy" => {
+            let j = journal_now(svc);
+            let left = j.as_ref().map_or(0, |j| orphans_now(svc, j, &guid).len());
+            (0, left, j)
+        }
         Err(f) => return Outcome::fail(f),
     };
     let sc = scan_now(svc, &pc, &guid);
@@ -878,6 +905,12 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     let now_ms = (svc.now_ms)();
     let now_ft = pc.now();
     let mut rows: Vec<Row> = Vec::new();
+    // Per row, for the document only (never the plan file): the entry's command line as list
+    // shows it (the same masker), and why a switch-on is not the undo of VibeBoot's own
+    // switch-off when there is a record of one (BOOTW-N-10: `not_as_left`, its command rewritten
+    // since, say), so the caller sees WHAT it switches on.
+    let mk = Masker::new(a.private, &account, &(svc.profiles)(&*pc));
+    let mut shown: Vec<RowShown> = Vec::new();
     let mut taken: BTreeSet<usize> = BTreeSet::new();
     for g in &a.keys {
         let (index, key) = match g {
@@ -897,15 +930,23 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
                 "not_found"
             };
             rows.push(blank(RowResult::NotFound, why, k, loc));
+            shown.push((None, None));
             continue;
         };
         let e = &sc.entries[i];
+        let command = (!e.raw.trim().is_empty()).then(|| mk.command(&e.raw));
         if !taken.insert(i) {
             rows.push(Row { name: e.name.clone(), ..blank(RowResult::Refused, "duplicate", e.key.clone(), Some(e.location)) });
+            shown.push((command, None));
             continue;
         }
         let rules = Rules { pc: &*pc, now_ft, journal: journal.as_ref(), guid: &guid, sid: &account.sid, shared: svc.setup.portable.is_some(), elevated: svc.elevated == Some(true) };
         let jd = judge(&rules, e, &facts_at(&sc, i), a.on);
+        let not_undo = match (&jd.result, jd.basis, jd.job) {
+            (RowResult::Change, None, None) if a.on => undo_basis(e, journal.as_ref(), &guid, rules.shared).err().filter(|w| *w != "no_record"),
+            _ => None,
+        };
+        shown.push((command, not_undo));
         rows.push(Row {
             key: e.key.clone(),
             index: index.clone(),
@@ -947,7 +988,6 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     if let Err(e) = plans.write(&format!("{id}.json"), &body, false) {
         return Outcome::fail(Failure::new("io", "The plan could not be saved.").with_path(plans.path()).with_detail(e.word()));
     }
-    let mk = Masker::new(a.private, &account, &(svc.profiles)(&*pc));
     // The plan file's place as the data folder names it, its profile folder masked as every path.
     let shown_file = mk.text(&svc.local_data().join("plans").join(format!("{id}.json")).to_string_lossy());
     let count = |r: RowResult| file.rows.iter().filter(|x| x.result == r).count();
@@ -955,7 +995,8 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     let items: Vec<J> = file
         .rows
         .iter()
-        .map(|r| {
+        .zip(&shown)
+        .map(|(r, (command, not_undo))| {
             let found = r.result != RowResult::NotFound;
             let mut v = vec![("index", J::from(r.index.clone()))];
             v.extend(item_head(&mk, (found || r.index.is_none()).then_some(r.key.as_str()), &r.name, r.location));
@@ -971,6 +1012,9 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
                 ("route", J::from((r.result == RowResult::Change).then(|| route_word(r.job.is_some())))),
                 ("basis", J::from(r.basis.clone())),
                 ("undo_of", J::from(r.undo_of.clone())),
+                ("not_undo", J::from(*not_undo)),
+                ("command", J::from(command.as_ref().map(|c| c.0.clone()))),
+                ("command_cut", command.as_ref().map_or(J::Null, |c| J::Bool(c.1))),
             ]);
             obj(v)
         })
@@ -983,6 +1027,9 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
         format!("Planned: {change} of {n} {} to switch {}; the rest will not be switched (see items).", if n == 1 { "entry" } else { "entries" }, if a.on { "on" } else { "off" })
     };
     summary.push_str(" Nothing was changed: apply makes the plan's changes.");
+    if unsettled > 0 {
+        summary.push_str(&format!(" {unsettled} journal {} a stopped VibeBoot program left pending could not be settled first (the journal was held), so the plan judged the journal as it stands; apply settles {} and judges every row again.", if unsettled == 1 { "record" } else { "records" }, if unsettled == 1 { "it" } else { "them" }));
+    }
     let partial = !sc.late.is_empty() || sc.unsigned_left > 0;
     if partial {
         summary = format!("The reading stopped at its deadline, so the plan may miss entries. {summary}");
@@ -1015,6 +1062,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
         )],
     );
     result.set("settled", settled_n);
+    result.set("unsettled", unsettled);
     result.set("withheld", core::withheld(a.private, super::HISTORY_WITHHELD));
     if partial {
         let f = Failure::new("partial", "The reading stopped at its deadline; the plan holds what was read by then.").with_state("deadline");
@@ -1070,7 +1118,15 @@ fn claim(plans: guard::OwnFolder, id: &str, batch: &str, j: &Journal) -> Result<
             let field = |k: &str| v.as_ref().and_then(|v| v.get(k)).and_then(|s| s.as_str()).map(str::to_string);
             match (field("state").as_deref(), field("batch")) {
                 (Some("claimed"), Some(b)) if is_batch_id(&b) && !j.records.iter().any(|r| r.session == b) => false,
-                (_, b) => return Err(Failure::refused("This plan was applied already: a plan is applied once. Make a new plan.", "done").with_detail(b.unwrap_or_default())),
+                // The mark is in a folder any program of the account can write: its batch is said
+                // only when it has the form of a batch id, never as any other text.
+                (_, b) => {
+                    let f = Failure::refused("This plan was applied already: a plan is applied once. Make a new plan.", "done");
+                    return Err(match b.filter(|b| is_batch_id(b)) {
+                        Some(b) => f.with_detail(b),
+                        None => f,
+                    });
+                }
             }
         }
         Err(_) => return Err(Failure::refused("This plan was applied already: a plan is applied once. Make a new plan.", "done")),
@@ -1179,6 +1235,11 @@ fn counts_of(out: &[Done]) -> J {
     obj(vec![("done", n(&|d| d.done)), ("not_done", n(&|d| d.change && !d.done)), ("unchanged", n(&|d| !d.change))])
 }
 
+/// An elevated apply's refusal of a plan whose file is not exactly the one an elevated plan bound.
+fn unbound(e: &str) -> Failure {
+    Failure::refused("That plan's machine-wide rows are not the ones an elevated plan bound in VibeBoot's administrator-only records (the file was changed, or never bound), so nothing was changed.", "plan_unbound").with_detail(crate::autostart::text::clean_max(e, 200))
+}
+
 pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
     let now_ms = (svc.now_ms)();
     let gone = || Failure::new("not_found", "There is no plan with that id: it was never made here, or it is older than 30 days.");
@@ -1223,13 +1284,18 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         Err(f) => return Outcome::fail(f),
     };
     // BOOTP-N-1: a machine-wide row comes ONLY from a plan an elevated `plan` bound in the
-    // helper's admin-only store, by these exact bytes; the binding is taken (consumed) here, in an
-    // elevated shell, before anything is done. A plan without such rows is re-judged without the
-    // elevated routes whatever the shell is, so no row of it can become machine-wide.
+    // helper's admin-only store, by these exact bytes (the one buffer read above); the binding is
+    // taken (consumed) below, in an elevated shell, after the rows are judged again (that only
+    // reads) and before anything is journaled or changed: a plan none of whose rows is still a
+    // change spends no binding, so it stays applicable as its claim does. A plan without such
+    // rows is re-judged without the elevated routes whatever the shell is, so no row of it can
+    // become machine-wide.
     let bound = plan.rows.iter().any(|r| r.job.is_some());
     let elevated_rows = bound && svc.elevated == Some(true);
-    if elevated_rows && let Err(e) = elevated::take_plan(&(svc.kept)(), id, &bytes, now_ms / 1000) {
-        return Outcome::fail(Failure::refused("That plan's machine-wide rows are not the ones an elevated plan bound in VibeBoot's administrator-only records (the file was changed, or never bound), so nothing was changed.", "plan_unbound").with_detail(crate::autostart::text::clean_max(&e, 200)));
+    // The binding is CHECKED here, before the PC is read or any row judged (nothing consumed): a
+    // plan nobody bound is `plan_unbound` and none of its text reaches the document.
+    if elevated_rows && let Err(e) = elevated::check_plan(&(svc.kept)(), id, &bytes, now_ms / 1000) {
+        return Outcome::fail(unbound(&e));
     }
     // Every row read and planned again by the same rules, on a fresh scan.
     let sc = scan_now(svc, &pc, &guid);
@@ -1290,6 +1356,14 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         slot.push(out.len());
         out.push(Done { why: None, ..shown });
         go.push(Go { row: n, req, read, key: e.key.clone(), name: e.name.clone(), job: fresh.job });
+    }
+    // The binding, taken only when something is to be done (above): nothing journaled or changed
+    // before it.
+    if elevated_rows
+        && !go.is_empty()
+        && let Err(e) = elevated::take_plan(&(svc.kept)(), id, &bytes, now_ms / 1000)
+    {
+        return Outcome::fail(unbound(&e));
     }
     let mk = Masker::new(private, &account, &(svc.profiles)(&*pc));
     let mut written = true;
