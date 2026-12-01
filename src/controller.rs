@@ -356,12 +356,19 @@ fn undoable<'a>(j: &'a Journal, id: &str) -> Result<&'a Record, Option<journal::
 /// The name a journal row and its Undo show for a record. A Run value or a startup file is named by
 /// its identity, the very value or file it changed (its key is bound to that identity; the record's
 /// own name is free text in journal.json, so a name that says another entry never shows), exactly
-/// as the list names the entry; a task or a service by its record's name, as before.
-fn record_name(r: &Record) -> String {
+/// as the list names the entry. A task by its path's last part (the list's name for it); a service
+/// by the name the scan shows for that very service (its display name), else by its key name: the
+/// record's free text is never shown, so a forged record cannot show one name and switch another.
+fn record_name(r: &Record, entries: &[Entry]) -> String {
+    use crate::autostart::Ident;
     match &r.ident {
-        crate::autostart::Ident::Value { name } | crate::autostart::Ident::File { name, .. } if name.is_empty() => "(default)".to_string(),
-        crate::autostart::Ident::Value { name } | crate::autostart::Ident::File { name, .. } => text::units(name),
-        _ => text::clean(&r.name),
+        Ident::Value { name } | Ident::File { name, .. } if name.is_empty() => "(default)".to_string(),
+        Ident::Value { name } | Ident::File { name, .. } => text::units(name),
+        Ident::Task { path } => text::clean(crate::autostart::tasks::name_of(path)),
+        Ident::Service { name } => {
+            let key = crate::autostart::entry_key(r.location, &r.ident);
+            entries.iter().find(|e| e.key == key).map_or_else(|| text::clean(name), |e| e.name.clone())
+        }
     }
 }
 
@@ -1892,7 +1899,7 @@ impl App {
             };
             let status = if no_undo.is_some() { "done (no Undo)".to_string() } else { status };
             let why = no_undo.map(|w| format!(" · no Undo: {w}")).unwrap_or_default();
-            let what = format!("{} · {}", record_name(r), r.location.label());
+            let what = format!("{} · {}", record_name(r, &st.scan.entries), r.location.label());
             let change = format!("{} → {}{}{why}", r.old.short(), r.new.short(), r.settled.as_ref().map(|n| format!(" · {n}")).unwrap_or_default());
             let exact = format!("{} → {}{why}", r.old.words(), r.new.words());
             let when = dates::time_text(self.local(r.time));
@@ -1972,7 +1979,7 @@ impl App {
             let Ok(req) = st.journal.undo_request(id) else { continue };
             // An Undo's own record is never undone: it keeps the change's bindings as they were.
             let read = crate::autostart::def::Fresh { def: r.def.unwrap_or(req.def), core: r.core.unwrap_or(req.def), off_only: None };
-            let item = Item { key: r.key.clone(), name: record_name(r), req: req.clone(), undo_of: Some(id.clone()), read };
+            let item = Item { key: r.key.clone(), name: record_name(r, &st.scan.entries), req: req.clone(), undo_of: Some(id.clone()), read };
             let own_task = st.scan.entries.iter().find(|e| e.key == r.key).and_then(|e| e.task.as_ref()).is_some_and(|t| t.own);
             match req.location {
                 Location::RunUser | Location::StartupUser => direct.push(item),
