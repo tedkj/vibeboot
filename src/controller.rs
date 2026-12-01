@@ -320,6 +320,33 @@ pub const JOURNAL_BUSY: &str = "the journal was busy; try again";
 /// there) sits at the journal's lock name: never touched, and nothing is changed until it goes.
 pub const JOURNAL_NOT_OURS: &str = "journal.json.lock is not VibeBoot's; remove it";
 
+/// Why a record that names one entry and changed another has no Undo (said in its journal row).
+pub const UNSOUND: &str = "its record names one entry but changed another";
+
+/// The journal's Undo rule (`Journal::can_undo`) with the companion's on top (`cli::write::
+/// sound_record`, the same line): a record whose key names one entry and whose identity (what it
+/// changed) names another is never undone (a hand-edited or forged journal.json must not steer an
+/// Undo onto another entry). Err(None): that.
+fn undoable<'a>(j: &'a Journal, id: &str) -> Result<&'a Record, Option<journal::NoUndo>> {
+    let r = j.can_undo(id).map_err(Some)?;
+    if crate::autostart::entry_key(r.location, &r.ident) != r.key {
+        return Err(None);
+    }
+    Ok(r)
+}
+
+/// The name a journal row and its Undo show for a record. A Run value or a startup file is named by
+/// its identity, the very value or file it changed (its key is bound to that identity; the record's
+/// own name is free text in journal.json, so a name that says another entry never shows), exactly
+/// as the list names the entry; a task or a service by its record's name, as before.
+fn record_name(r: &Record) -> String {
+    match &r.ident {
+        crate::autostart::Ident::Value { name } | crate::autostart::Ident::File { name, .. } if name.is_empty() => "(default)".to_string(),
+        crate::autostart::Ident::Value { name } | crate::autostart::Ident::File { name, .. } => text::units(name),
+        _ => text::clean(&r.name),
+    }
+}
+
 /// The words of a change not made because its record could not go to disk first.
 fn blocked_words(b: crate::store_lock::Blocked) -> &'static str {
     match b {
@@ -1838,14 +1865,15 @@ impl App {
             };
             // A done change with no Undo for a reason its status does not say (RB-5): said in the
             // row's change line and its accessibility text.
-            let can = st.journal.can_undo(&r.id);
+            let can = undoable(&st.journal, &r.id);
             let no_undo = match (&r.status, undone, &can) {
-                (Status::Done, false, Err(why @ (journal::NoUndo::NoDefinition | journal::NoUndo::NoCore | journal::NoUndo::OldDefinition | journal::NoUndo::OffOnly | journal::NoUndo::UndoPending))) => Some(why.words()),
+                (Status::Done, false, Err(Some(why @ (journal::NoUndo::NoDefinition | journal::NoUndo::NoCore | journal::NoUndo::OldDefinition | journal::NoUndo::OffOnly | journal::NoUndo::UndoPending)))) => Some(why.words()),
+                (Status::Done, false, Err(None)) => Some(UNSOUND),
                 _ => None,
             };
             let status = if no_undo.is_some() { "done (no Undo)".to_string() } else { status };
             let why = no_undo.map(|w| format!(" · no Undo: {w}")).unwrap_or_default();
-            let what = format!("{} · {}", text::clean(&r.name), r.location.label());
+            let what = format!("{} · {}", record_name(r), r.location.label());
             let change = format!("{} → {}{}{why}", r.old.short(), r.new.short(), r.settled.as_ref().map(|n| format!(" · {n}")).unwrap_or_default());
             let exact = format!("{} → {}{why}", r.old.words(), r.new.words());
             let when = dates::time_text(self.local(r.time));
@@ -1861,8 +1889,8 @@ impl App {
                 a11y: s(format!("{when}, {status}, {exact}")),
             });
         }
-        let sel_ok = st.journal_sel.as_deref().is_some_and(|id| st.journal.can_undo(id).is_ok());
-        let any_session = recs.iter().any(|r| r.session == self.session && st.journal.can_undo(&r.id).is_ok());
+        let sel_ok = st.journal_sel.as_deref().is_some_and(|id| undoable(&st.journal, id).is_ok());
+        let any_session = recs.iter().any(|r| r.session == self.session && undoable(&st.journal, &r.id).is_ok());
         let note = if recs.is_empty() {
             "Every change VibeBoot makes on this PC is written here first, with what was there before.".to_string()
         } else {
@@ -1920,11 +1948,12 @@ impl App {
         let mut direct = Vec::new();
         let mut admin: Vec<(Job, Vec<Item>)> = Vec::new();
         for id in ids {
+            // A record that names one entry and changed another is never undone (`undoable`).
+            let Ok(r) = undoable(&st.journal, id) else { continue };
             let Ok(req) = st.journal.undo_request(id) else { continue };
-            let Some(r) = st.journal.get(id) else { continue };
             // An Undo's own record is never undone: it keeps the change's bindings as they were.
             let read = crate::autostart::def::Fresh { def: r.def.unwrap_or(req.def), core: r.core.unwrap_or(req.def), off_only: None };
-            let item = Item { key: r.key.clone(), name: r.name.clone(), req: req.clone(), undo_of: Some(id.clone()), read };
+            let item = Item { key: r.key.clone(), name: record_name(r), req: req.clone(), undo_of: Some(id.clone()), read };
             let own_task = st.scan.entries.iter().find(|e| e.key == r.key).and_then(|e| e.task.as_ref()).is_some_and(|t| t.own);
             match req.location {
                 Location::RunUser | Location::StartupUser => direct.push(item),
@@ -1964,7 +1993,7 @@ impl App {
         }
         let ids: Vec<String> = {
             let st = self.st.borrow();
-            st.journal.newest_first(&st.guid).into_iter().filter(|r| r.session == self.session && st.journal.can_undo(&r.id).is_ok()).map(|r| r.id.clone()).collect()
+            st.journal.newest_first(&st.guid).into_iter().filter(|r| r.session == self.session && undoable(&st.journal, &r.id).is_ok()).map(|r| r.id.clone()).collect()
         };
         let (direct, admin) = self.undo_items(&ids);
         self.run_batch(direct, admin, false, "Undoing this session's changes…");
