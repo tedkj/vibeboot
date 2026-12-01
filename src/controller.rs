@@ -218,6 +218,8 @@ pub enum Msg {
     Changed { done: Vec<Done>, errors: Vec<String>, declined: bool, from_queue: bool },
     FullScanFailed { epoch: u64, why: String },
     Saved(Result<PathBuf, String>),
+    /// A state file's write was refused by a read-only file at its lock's name (said once).
+    NotOurs(&'static str),
 }
 
 /// Which row is picked.
@@ -279,6 +281,18 @@ thread_local! {
     static APP: RefCell<std::rc::Weak<App>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
+/// A worker's message handed to the window's thread (`App::handle`, by `drain`).
+fn deliver(inbox: &Mutex<Vec<Msg>>, m: Msg) {
+    lock(inbox).push(m);
+    let _ = slint::invoke_from_event_loop(|| {
+        APP.with(|a| {
+            if let Some(app) = a.borrow().upgrade() {
+                app.drain();
+            }
+        })
+    });
+}
+
 pub struct App {
     ui: Weak<AppWindow>,
     svc: Services,
@@ -319,6 +333,10 @@ pub const JOURNAL_BUSY: &str = "the journal was busy; try again";
 /// A change's refusal while a file that is not VibeBoot's (a read-only hard link someone put
 /// there) sits at the journal's lock name: never touched, and nothing is changed until it goes.
 pub const JOURNAL_NOT_OURS: &str = "journal.json.lock is not VibeBoot's; remove it";
+
+/// The window's words, said once, while a file that is not VibeBoot's sits at seen.json's lock
+/// name: the look waits in memory and is written once it goes.
+pub const SEEN_NOT_OURS: &str = "seen.json.lock is not VibeBoot's; remove it, or what is new is not remembered.";
 
 /// Why a record that names one entry and changed another has no Undo (said in its journal row).
 pub const UNSOUND: &str = "its record names one entry but changed another";
@@ -867,17 +885,7 @@ impl App {
             return;
         }
         let inbox = self.inbox.clone();
-        let _ = std::thread::Builder::new().name("worker".into()).stack_size(1024 * 1024).spawn(move || {
-            let m = work();
-            lock(&inbox).push(m);
-            let _ = slint::invoke_from_event_loop(|| {
-                APP.with(|a| {
-                    if let Some(app) = a.borrow().upgrade() {
-                        app.drain();
-                    }
-                })
-            });
-        });
+        let _ = std::thread::Builder::new().name("worker".into()).stack_size(1024 * 1024).spawn(move || deliver(&inbox, work()));
     }
 
     /// Tests: the jobs held back so far.
@@ -922,6 +930,7 @@ impl App {
                 self.toast(&format!("Saved {name}"), ToastKind::Ok, Some(p));
             }
             Msg::Saved(Err(e)) => self.toast(&format!("The report could not be saved: {e}"), ToastKind::Error, None),
+            Msg::NotOurs(words) => self.toast(words, ToastKind::Error, None),
         }
         let rescan = {
             let mut st = self.st.borrow_mut();
@@ -1243,13 +1252,23 @@ impl App {
             (st.guid.clone(), st.scan.finished.unwrap_or(0), st.scan.entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect::<Vec<_>>(), answered, full)
         };
         let seen = self.seen_store.clone();
+        // A read-only file planted at seen.json's lock name: the look stays queued (written once the
+        // file is gone), and the window says so once.
         let f = move || {
             seen.change(Arc::new(move |s: &mut Seen| if full { s.record_full(&guid, now, &keys, &answered) } else { s.record(&guid, now, &keys, &answered) }));
+            seen.take_not_ours().then_some(Msg::NotOurs(SEEN_NOT_OURS))
         };
         if self.svc.manual {
-            f();
+            if let Some(m) = f() {
+                self.handle(m);
+            }
         } else {
-            std::thread::spawn(f);
+            let inbox = self.inbox.clone();
+            std::thread::spawn(move || {
+                if let Some(m) = f() {
+                    deliver(&inbox, m);
+                }
+            });
         }
     }
 
