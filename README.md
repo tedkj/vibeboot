@@ -105,7 +105,7 @@ shape: the program, option names, local paths and short numbers, every other val
 every secret (one given by position or after a harmlessly named option, an encoded one, one in a
 URL's path), so read a line before you pass it on (`help` lists the rest). What a COM handler loads, what a Windows program is handed and
 the scanner's notes come as codes. Without `--private` it also withholds the profile folder's name in paths
-(`C:\Users\•••\...`), the account's and the profile folders' names as whole words anywhere else
+(`X:\Users\•••\...`), the account's and the profile folders' names as whole words anywhere else
 (entry names and keys included), accounts that are not well-known ones, and task authors written
 as accounts; `withheld` lists them.
 
