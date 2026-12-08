@@ -566,23 +566,88 @@ fn known_folder_with(id: &windows_sys::core::GUID, flags: u32) -> Option<PathBuf
 
 /// An environment variable as the scan takes it (`raw` is the environment). The folders that say
 /// what is Windows' own come from Windows itself, never from the environment: SystemRoot and
-/// windir from `GetSystemWindowsDirectoryW`, ProgramFiles, ProgramFiles(x86), ProgramW6432 and
-/// ProgramData from the known-folder API. A program running as the user can set any variable
-/// (in HKCU\Environment too, which new processes start from), and a SystemRoot
+/// windir from `GetSystemWindowsDirectoryW`, SystemDrive as that folder's drive, ProgramFiles,
+/// ProgramFiles(x86) and ProgramW6432 from the known-folder API, ProgramData and ALLUSERSPROFILE
+/// from the machine's own setting (`program_data`). A program running as the user can set any
+/// variable (in HKCU\Environment too, which new processes start from), and a SystemRoot
 /// pointing into a user folder would make a file there read as Windows' own. When Windows does
 /// not answer, the variable is not known (nothing then reads as Windows' own); every other
 /// variable is the environment's.
 pub(crate) fn env_with(name: &str, raw: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86};
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86};
     let fixed = match name.to_ascii_lowercase().as_str() {
         "systemroot" | "windir" => crate::host::windows_dir(false),
+        "systemdrive" => return windows_drive(),
         "programfiles" => known_folder(&FOLDERID_ProgramFiles),
         "programfiles(x86)" => known_folder(&FOLDERID_ProgramFilesX86),
         "programw6432" => known_folder(&FOLDERID_ProgramFilesX64),
-        "programdata" => known_folder(&FOLDERID_ProgramData),
+        "programdata" | "allusersprofile" => program_data(),
         _ => return raw(name),
     };
     fixed.filter(|p| p.is_absolute()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The drive Windows runs from (`C:`), from `GetSystemWindowsDirectoryW`.
+fn windows_drive() -> Option<String> {
+    let w = crate::host::windows_dir(false)?.to_string_lossy().into_owned();
+    let b = w.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\').then(|| w[..2].to_string())
+}
+
+/// `setting` with each `%NAME%` replaced from `known` (name, value; any case), as a full path;
+/// None when it holds any other variable or a lone `%`, or is not a full path.
+fn expand_only(setting: &str, known: &[(&str, &str)]) -> Option<PathBuf> {
+    let parts: Vec<&str> = setting.trim().split('%').collect();
+    if parts.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i % 2 == 0 {
+            out.push_str(part);
+        } else {
+            out.push_str(known.iter().find(|(n, _)| part.eq_ignore_ascii_case(n))?.1);
+        }
+    }
+    Some(PathBuf::from(out)).filter(|p| p.is_absolute())
+}
+
+/// One of everyone's folders as the machine sets it: `value` in HKLM `key` (REG_SZ or
+/// REG_EXPAND_SZ; only administrators write there), its variables put in from `known` only.
+/// Missing, not text, or holding any other variable: `default`.
+fn machine_folder(key: &str, value: &str, known: &[(&str, &str)], default: PathBuf) -> PathBuf {
+    let name: Vec<u16> = value.encode_utf16().collect();
+    SystemPc
+        .reg_value(Hive::Machine, key, &name)
+        .ok()
+        .flatten()
+        .and_then(|(kind, data)| super::pc::reg_text(kind, &data))
+        .and_then(|s| expand_only(&s, known))
+        .unwrap_or(default)
+}
+
+/// ProgramData, never from the environment: Windows' own answer (`FOLDERID_ProgramData`) follows
+/// the SystemDrive variable the process started with, which a program running as the user can
+/// set. The machine's setting (ProfileList's `ProgramData`, `%SystemDrive%\ProgramData`) with
+/// SystemDrive as the Windows folder's drive; else `<that drive>\ProgramData`.
+fn program_data() -> Option<PathBuf> {
+    let drive = windows_drive()?;
+    let default = PathBuf::from(format!(r"{drive}\ProgramData"));
+    Some(machine_folder(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", "ProgramData", &[("SystemDrive", &drive)], default))
+}
+
+/// Everyone's Startup folder, never from the environment: Windows' own answer
+/// (`FOLDERID_CommonStartup`) follows the ProgramData variable the process started with. The
+/// machine's setting (User Shell Folders' `Common Startup`,
+/// `%ProgramData%\Microsoft\Windows\Start Menu\Programs\Startup`) with ProgramData from
+/// `program_data`; else that folder under it.
+fn common_startup() -> Option<PathBuf> {
+    let drive = windows_drive()?;
+    let pd = program_data()?;
+    let pd_text = pd.to_string_lossy().into_owned();
+    let default = pd.join(r"Microsoft\Windows\Start Menu\Programs\Startup");
+    let known = [("ProgramData", pd_text.as_str()), ("ALLUSERSPROFILE", pd_text.as_str()), ("SystemDrive", drive.as_str())];
+    Some(machine_folder(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", "Common Startup", &known, default))
 }
 
 /// How this account's tasks run (RB3-2), from a token's elevation type and, for Default, its
@@ -743,9 +808,11 @@ impl Pc for SystemPc {
         if r == ERROR_SUCCESS { Ok(()) } else { Err(text::os_words(r)) }
     }
 
+    /// Everyone's from the machine's setting (`common_startup`); the user's from Windows
+    /// (`FOLDERID_Startup`), which follows this user's own profile, as it should.
     fn startup_folder(&self, common: bool) -> Option<PathBuf> {
-        use windows_sys::Win32::UI::Shell::{FOLDERID_CommonStartup, FOLDERID_Startup};
-        known_folder(if common { &FOLDERID_CommonStartup } else { &FOLDERID_Startup })
+        use windows_sys::Win32::UI::Shell::FOLDERID_Startup;
+        if common { common_startup() } else { known_folder(&FOLDERID_Startup) }
     }
 
     fn list_dir(&self, dir: &Path) -> Result<Option<Vec<DirItem>>, String> {
