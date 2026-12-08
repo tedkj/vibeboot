@@ -43,6 +43,9 @@ pub fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 fn known_folder_with(id: &windows_sys::core::GUID, flags: u32) -> Option<PathBuf> {
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    // SAFETY: `p` is an out pointer the call fills. On success it is a NUL-terminated string the
+    // shell allocated, read only up to its NUL; it is freed once with CoTaskMemFree, which also
+    // takes the null left on failure.
     unsafe {
         let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
         let ok = SHGetKnownFolderPath(id, flags, std::ptr::null_mut(), &mut p) == 0;
@@ -69,7 +72,9 @@ pub fn local_offset(t: i64) -> i64 {
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     let ft = crate::autostart::dates::filetime_from_unix(t);
     let f = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
+    // SAFETY: all-zero is a valid value of this plain C struct.
     let mut utc: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY: all-zero is a valid value of this plain C struct.
     let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
     // SAFETY: plain structs in and out; a null time zone is the current one.
     let ok = unsafe { FileTimeToSystemTime(&f, &mut utc) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) != 0 };
@@ -98,6 +103,7 @@ pub fn save_dialog(default_name: &str) -> Option<PathBuf> {
     }
     let ext = wide("txt");
     let title = wide("Save report");
+    // SAFETY: all-zero is a valid value of this plain C struct.
     let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = active_window() as *mut _;
@@ -179,6 +185,8 @@ fn shell_open(target: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let file = wide(target);
+    // SAFETY: COM for the shell on this thread; a zeroed SHELLEXECUTEINFOW with its size set, and
+    // the NUL-terminated target in `file`, which outlives the call.
     unsafe {
         CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
@@ -201,6 +209,9 @@ pub fn copy_text(text: &str) -> Result<(), String> {
     use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
     let w = wide(&clipboard_text(text));
     let fail = |what: &str| format!("Could not copy ({what}): {}", std::io::Error::last_os_error());
+    // SAFETY: the clipboard is opened before use and closed once; the global block is allocated
+    // for all of `w` (units times two bytes), written only while locked and non-null, and freed
+    // unless SetClipboardData took it over.
     unsafe {
         // Another program (a clipboard manager) may hold it for a moment: a few short tries.
         let mut open = OpenClipboard(std::ptr::null_mut()) != 0;
@@ -255,6 +266,7 @@ pub fn system_dark() -> bool {
     let value = wide("AppsUseLightTheme");
     let mut data: u32 = 1;
     let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: NUL-terminated key and value names; a u32 out value with its size in bytes.
     let r = unsafe {
         RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut data as *mut u32).cast(), &mut size)
     };
