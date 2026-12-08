@@ -564,6 +564,27 @@ fn known_folder_with(id: &windows_sys::core::GUID, flags: u32) -> Option<PathBuf
     }
 }
 
+/// An environment variable as the scan takes it (`raw` is the environment). The folders that say
+/// what is Windows' own come from Windows itself, never from the environment: SystemRoot and
+/// windir from `GetSystemWindowsDirectoryW`, ProgramFiles, ProgramFiles(x86), ProgramW6432 and
+/// ProgramData from the known-folder API. A program running as the user can set any variable
+/// (in HKCU\Environment too, which new processes start from), and a SystemRoot
+/// pointing into a user folder would make a file there read as Windows' own. When Windows does
+/// not answer, the variable is not known (nothing then reads as Windows' own); every other
+/// variable is the environment's.
+pub(crate) fn env_with(name: &str, raw: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX64, FOLDERID_ProgramFilesX86};
+    let fixed = match name.to_ascii_lowercase().as_str() {
+        "systemroot" | "windir" => crate::host::windows_dir(false),
+        "programfiles" => known_folder(&FOLDERID_ProgramFiles),
+        "programfiles(x86)" => known_folder(&FOLDERID_ProgramFilesX86),
+        "programw6432" => known_folder(&FOLDERID_ProgramFilesX64),
+        "programdata" => known_folder(&FOLDERID_ProgramData),
+        _ => return raw(name),
+    };
+    fixed.filter(|p| p.is_absolute()).map(|p| p.to_string_lossy().into_owned())
+}
+
 /// How this account's tasks run (RB3-2), from a token's elevation type and, for Default, its
 /// integrity level's RID: Full (the helper) or Limited (the app under UAC) is an administrator
 /// under UAC; Default is no split token, so the integrity level tells: medium (0x2000, medium
@@ -822,7 +843,7 @@ impl Pc for SystemPc {
     }
 
     fn env(&self, name: &str) -> Option<String> {
-        std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
+        env_with(name, &|n| std::env::var_os(n).map(|v| v.to_string_lossy().into_owned()))
     }
 
     fn sys_dirs(&self) -> Vec<PathBuf> {

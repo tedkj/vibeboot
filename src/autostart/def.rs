@@ -265,10 +265,10 @@ pub fn task_read(pc: &dyn Pc, xml: &str) -> Result<(Fresh, Vec<Result<Com, Strin
     loop {
         let ev = r.read_event().map_err(|x| format!("the task's XML is malformed ({x})"))?;
         if let Event::Text(t) = &ev
-            && t.iter().all(|c| c.is_ascii_whitespace())
+            && t.bytes().all(|c| c.is_ascii_whitespace())
         {
             let g = gap.get_or_insert_with(|| (Vec::new(), after_start, after_text));
-            g.0.extend_from_slice(t);
+            g.0.extend_from_slice(t.as_bytes());
             continue;
         }
         let tag: u8 = match &ev {
@@ -286,7 +286,7 @@ pub fn task_read(pc: &dyn Pc, xml: &str) -> Result<(Fresh, Vec<Result<Com, Strin
         };
         if let Event::Start(s) | Event::Empty(s) = &ev {
             root |= stack.is_empty();
-            stack.push(s.local_name().as_ref().to_vec());
+            stack.push(s.local_name().as_ref().as_bytes().to_vec());
         }
         let skip = switch_at(&stack);
         if let Some((ws, s, t)) = gap.take() {
@@ -298,7 +298,7 @@ pub fn task_read(pc: &dyn Pc, xml: &str) -> Result<(Fresh, Vec<Result<Com, Strin
         }
         if !skip {
             e.field(&[tag]);
-            e.field(&ev);
+            e.field(ev.as_bytes());
         }
         after_start = tag == b'S';
         after_text = matches!(tag, b'T' | b'C' | b'R');
@@ -385,8 +385,11 @@ fn sid(s: &str) -> bool {
 ///   shows this account's view of it, as it does every other entry): HKCU, unless it runs
 ///   elevated as this account's token says (`Account::elevation`: an administrator with UAC
 ///   runs the highest privileges elevated). A group's task with the highest privileges runs
-///   elevated or not as whoever signs in is: `maybe`. The helper is this same account (its pipe
-///   admits this account's SID only), so it reads the same hive and decides the same.
+///   elevated or not as whoever signs in is: `maybe`. The helper is normally this same account,
+///   so it reads the same hive and decides the same. When another administrator's password was
+///   typed at the prompt, the helper runs as that account and reads its hive: a definition that
+///   then comes out different no longer matches the one the change was bound to, and the helper
+///   refuses the change rather than make it.
 /// - Another account by SID: its classes hive, when it is loaded and can be read; whether it
 ///   runs elevated is known only for least privilege under UAC (not the built-in
 ///   Administrator's: RB4-5), else `maybe`.

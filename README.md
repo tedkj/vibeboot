@@ -165,7 +165,7 @@ Kenneth Johansen" (the certificate's name; see the file's Properties › Digital
 Compare the installer's SHA-256 with the one in `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\VibeBoot_0.1.0-preview_x64-setup.exe
+Get-FileHash .\VibeBoot_<version>_x64-setup.exe
 ```
 
 ## Building from source

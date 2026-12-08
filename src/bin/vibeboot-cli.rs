@@ -1,6 +1,7 @@
 // VibeBoot-cli.exe: VibeBoot's command line for scripts and AI agents (src/cli.rs). A console
 // program beside the window's exe, so every shell waits for it and reads its stdout; it never
-// makes a window, and it only reads (every switch and every Undo stays in the window).
+// makes a window. It reads, and it makes only the window's own switches and Undos, planned first
+// (`plan`, `apply`, `undo`: src/cli/write.rs).
 
 fn main() {
     // DLL hardening, first of all, as in the window's exe (VibeLink LINK-1): every DLL loaded from

@@ -12,7 +12,8 @@
 //!
 //! The app creates the pipe first: `\\.\pipe\vibeboot-<128-bit random, lower-case hex>`, duplex,
 //! overlapped, first instance only, byte mode, remote clients rejected, one instance, a DACL with
-//! the current user's SID only. Then it relaunches its own exe from its final path
+//! the current user's SID and elevated Administrators (an administrator's password typed at the
+//! prompt runs the helper as that administrator). Then it relaunches its own exe from its final path
 //! (`GetFinalPathNameByHandleW`, VibeLink R-LINK-1) with `ShellExecuteExW` verb `runas`, the window
 //! as owner: `VibeBoot.exe --helper <job> <pipe>`. One UAC prompt per job; declining changes
 //! nothing. Both ends check each other: the client must be the PID ShellExecuteEx returned,
@@ -874,14 +875,19 @@ pub mod sys {
         ok && e.TokenIsElevated != 0
     }
 
-    /// A security descriptor whose DACL allows only the current user (read and write).
-    struct UserOnly {
+    /// A security descriptor whose DACL allows the current user and elevated Administrators (read
+    /// and write). The Administrators entry matches only an elevated token: when a standard user
+    /// types an administrator's password at the Windows prompt, the helper runs as that
+    /// administrator and must still reach the pipe. Who may open the pipe is not the gate: the app
+    /// takes as its client only the process it launched, running this very exe (`serve`).
+    struct UserAndAdmins {
         _token_user: Vec<u64>,
+        _admins: Vec<u64>,
         _acl: Vec<u64>,
         sd: Box<SECURITY_DESCRIPTOR>,
     }
 
-    fn user_only() -> Option<UserOnly> {
+    fn user_and_admins() -> Option<UserAndAdmins> {
         let mut tok: HANDLE = std::ptr::null_mut();
         // SAFETY: the current process's token, query only; closed below.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0 {
@@ -897,13 +903,24 @@ pub mod sys {
         }
         // SAFETY: the buffer holds a TOKEN_USER written by the call above.
         let sid = unsafe { (*(tu.as_ptr() as *const TOKEN_USER)).User.Sid };
+        // SAFETY: `sid` points into `tu`, a TOKEN_USER the call above filled.
         let sid_len = unsafe { GetLengthSid(sid) } as usize;
-        let acl_len = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() + sid_len;
+        let mut admins = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut admins_len = SECURITY_MAX_SID_SIZE;
+        // SAFETY: a buffer of SECURITY_MAX_SID_SIZE bytes for the well-known SID, its size given.
+        if unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), admins.as_mut_ptr().cast(), &mut admins_len) } == 0 {
+            return None;
+        }
+        let acl_len = size_of::<ACL>() + 2 * size_of::<ACCESS_ALLOWED_ACE>() + sid_len + admins_len as usize;
         let mut acl = vec![0u64; acl_len.div_ceil(8)];
         let pacl = acl.as_mut_ptr() as *mut ACL;
-        // SAFETY: an ACL buffer of `acl_len` bytes; one ACE for the user's SID.
+        // SAFETY: an ACL buffer of `acl_len` bytes, room for two ACEs: the user's SID and
+        // Administrators', both valid SIDs in buffers that outlive the call.
         unsafe {
-            if InitializeAcl(pacl, acl_len as u32, ACL_REVISION) == 0 || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, sid) == 0 {
+            if InitializeAcl(pacl, acl_len as u32, ACL_REVISION) == 0
+                || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, sid) == 0
+                || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, admins.as_mut_ptr().cast()) == 0
+            {
                 return None;
             }
         }
@@ -915,10 +932,11 @@ pub mod sys {
                 return None;
             }
         }
-        Some(UserOnly { _token_user: tu, _acl: acl, sd })
+        Some(UserAndAdmins { _token_user: tu, _admins: admins, _acl: acl, sd })
     }
 
-    /// The app's end of the pipe: one instance, overlapped, user-only, no remote clients.
+    /// The app's end of the pipe: one instance, overlapped, the user and elevated Administrators
+    /// only, no remote clients.
     pub struct Server {
         pub h: HANDLE,
         pub name: String,
@@ -937,7 +955,7 @@ pub mod sys {
     pub fn create() -> Result<Server, String> {
         let r = random16().ok_or("no random numbers from the system")?;
         let name = pipe_name(&r);
-        let sec = user_only().ok_or("the pipe's access rules could not be made")?;
+        let sec = user_and_admins().ok_or("the pipe's access rules could not be made")?;
         let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: (&*sec.sd as *const SECURITY_DESCRIPTOR) as *mut _, bInheritHandle: 0 };
         let w = crate::host::wide(&name);
         // SAFETY: a NUL-terminated name and attributes that live through the call.
@@ -1094,9 +1112,11 @@ pub mod sys {
                     // SAFETY: the helper's process handle, still held.
                     let known = unsafe { GetExitCodeProcess(process, &mut code) } != 0;
                     return Err(ElevError::NotStarted(if known && code == 5 {
-                        // The pipe admits this user only: an administrator's account typed into the
-                        // prompt (over-the-shoulder) cannot reach it.
-                        "the helper could not reach VibeBoot (administrator rights from another account do not work: run VibeBoot in an administrator's own session)".into()
+                        // The helper found no pipe it could open, or found something other than
+                        // this app at the other end. The pipe admits an elevated administrator
+                        // too, so another account's password at the prompt should get through;
+                        // if it still does not, signing in as that administrator does.
+                        "the helper started but could not connect back to VibeBoot, so nothing was changed (if Windows asked for another account's password, run VibeBoot while signed in as that administrator)".into()
                     } else {
                         "the helper ended before it connected".into()
                     }));

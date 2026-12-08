@@ -216,7 +216,7 @@ export component AppWindow inherits Window {
                             text: "Apply";
                             icon: AppIcons.shield;
                             kind: ButtonKind.primary;
-                            tooltip: "One Windows prompt for administrator rights per kind of change. Run VibeBoot in an administrator's own session: another account's password at the prompt does not reach it.";
+                            tooltip: "One Windows prompt for administrator rights per kind of change.";
                             enabled: !root.admin-busy;
                             inert: root.dialog-open;
                             clicked => { root.apply(); }

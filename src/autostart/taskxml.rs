@@ -105,7 +105,7 @@ pub fn parse(xml: &str) -> Result<TaskDef, String> {
         match ev {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let empty = matches!(ev, Event::Empty(_));
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let name = e.local_name().as_ref().to_string();
                 if stack.is_empty() {
                     if name != "Task" || root_seen {
                         return Err(format!("not a task (its root is <{name}>)"));
@@ -152,24 +152,19 @@ pub fn parse(xml: &str) -> Result<TaskDef, String> {
                 }
                 close(&mut stack, &mut text, &mut def, &mut principals, &mut exec, &mut com, &mut trig);
             }
-            Event::Text(t) => {
-                let s = t.decode().map_err(|e| format!("the task's XML is malformed ({e})"))?;
-                push_text(&mut text, &s);
-            }
-            Event::CData(t) => {
-                let s = t.decode().map_err(|e| format!("the task's XML is malformed ({e})"))?;
-                push_text(&mut text, &s);
-            }
+            // The text as written (no line ends changed), as the reader hands it over.
+            Event::Text(t) => push_text(&mut text, &t),
+            Event::CData(t) => push_text(&mut text, &t),
             Event::GeneralRef(g) => {
                 let c = match g.resolve_char_ref() {
                     Ok(Some(c)) => c,
                     _ => match g.as_ref() {
-                        b"amp" => '&',
-                        b"lt" => '<',
-                        b"gt" => '>',
-                        b"quot" => '"',
-                        b"apos" => '\'',
-                        other => return Err(format!("the task's XML names an unknown entity ({})", String::from_utf8_lossy(other))),
+                        "amp" => '&',
+                        "lt" => '<',
+                        "gt" => '>',
+                        "quot" => '"',
+                        "apos" => '\'',
+                        other => return Err(format!("the task's XML names an unknown entity ({other})")),
                     },
                 };
                 push_text(&mut text, c.encode_utf8(&mut [0; 4]));

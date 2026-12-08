@@ -661,7 +661,7 @@ impl App {
         let bits = if cfg!(target_pointer_width = "64") { "64-bit" } else { "32-bit" };
         let how = if app.svc.setup.portable.is_some() { "portable" } else { "installed for you" };
         ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
-        ui.set_full_tip(s("Read every scheduled task, the ones hidden from this account too (one Windows prompt for administrator rights; another account's password at the prompt does not reach VibeBoot)"));
+        ui.set_full_tip(s("Read every scheduled task, the ones hidden from this account too (one Windows prompt for administrator rights)"));
         app.wire(ui);
         if app.store.broken() {
             app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
