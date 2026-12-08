@@ -27,7 +27,8 @@ Slint interface, with no browser engine inside.
 - **Admin only when needed.** The app never runs as administrator. A full scan (the tasks hidden
   from your account) or a change to something PC-wide asks Windows once, and a short helper does
   just that one job. The helper is this same program, started again with administrator rights.
-  The Windows prompt shows its publisher. Check it before you agree.
+  The Windows prompt shows its publisher. Check it before you agree. It also works when a
+  standard user types an administrator's name and password (or PIN) at that prompt.
 - **Reports.** Copy or save the list as plain text, every entry with its location, command,
   signer, dates and state.
 - **Portable.** On a USB stick (or with a file named `portable` beside the exe) it keeps its
