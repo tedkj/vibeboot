@@ -47,6 +47,10 @@ quick-xml = { version = "0.42", default-features = false }
 # About's install check: the release list's minisign signature (VibeFTP's updater uses the same
 # crate and key). No dependencies of its own.
 minisign-verify = "0.3"
+# The command line's shared plumbing (cli_core, cli_guard): one library for every VibeWare app.
+# A path while the library is unpublished; a pinned commit of its repository from the first
+# release that uses it.
+vibeware-cli = { path = "../vibeware-cli", default-features = false }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -80,12 +84,6 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
-    # The command line's shared files (src/cli_core.rs, cli_guard.rs): files made and renamed
-    # inside a folder held open (NtCreateFile, NtSetInformationFile), and the servers of this
-    # logon session's mapped drives (NetUseEnum).
-    "Wdk_Foundation",
-    "Wdk_Storage_FileSystem",
-    "Win32_NetworkManagement_NetManagement",
 ] }
 
 [build-dependencies]

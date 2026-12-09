@@ -7,16 +7,17 @@
 //! made; `controller` ties it to the window, which only lays out and draws.
 //! `cli` is VibeBoot-cli.exe's (src/bin/vibeboot-cli.rs): the same scan and the journal for
 //! scripts and AI agents, read-only (`readonly`: the PC with its writes refused and its reads by
-//! name judged first), with the family's shared command-line files (`cli_core`, `cli_guard`,
-//! `cli_mask`). `store_lock` is the journal's lock across processes (F17), shared byte for byte
-//! with the other apps whose window and companion share a journal.
+//! name judged first), with the vibeware-cli library's `cli_core` and `cli_guard` and the
+//! family's shared `cli_mask`. `store_lock` is the journal's lock across processes (F17), shared
+//! byte for byte with the other apps whose window and companion share a journal.
 
 pub mod autostart;
 pub mod changes;
 pub mod check;
 pub mod cli;
-pub mod cli_core;
-pub mod cli_guard;
+// The command line's shared plumbing is the vibeware-cli library, the same for every
+// VibeWare app; the module names are the ones these files had here.
+pub use vibeware_cli::{cli_core, cli_guard};
 pub mod cli_mask;
 pub mod direct;
 pub mod controller;
