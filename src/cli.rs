@@ -324,6 +324,9 @@ pub struct Services {
     /// The app's folders as the window has them (`folders`: portable on a stick): the window's
     /// journal and seen list are read there, never written.
     pub setup: Setup,
+    /// The other place the app's folders could be (an installed copy's `VibeBoot-data` beside the
+    /// exe, a portable copy's profile folders): never written into, as the own folders are not.
+    pub also: Vec<PathBuf>,
     /// What is at a path now (`cli_guard::probe`), asked only of a path the path rule took.
     pub probe: Box<dyn Fn(&Checked) -> guard::Probe>,
     /// The servers with a drive letter mapped to them (`cli_guard::session_servers`): an `--out`
@@ -372,7 +375,7 @@ fn real_pcs() -> Pcs {
 
 impl Services {
     /// The real services: this PC read-only, its clocks, these folders.
-    pub fn system(setup: Setup) -> Services {
+    pub fn system((setup, also): (Setup, Vec<PathBuf>)) -> Services {
         let elevated = guard::elevation();
         let (pc, direct) = real_pcs();
         Services {
@@ -382,6 +385,7 @@ impl Services {
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
             setup,
+            also,
             probe: Box::new(guard::probe),
             connected: Box::new(guard::session_servers),
             elevated,
@@ -420,15 +424,28 @@ impl Services {
 
 /// The app's folders, as the window's `main` decides them (`portable::setup`: beside the exe on a
 /// stick, else the profile's), or a dev home's in a dev-hooks build with VIBEBOOT_DEV_HOME set, as
-/// the window takes it.
-pub fn folders() -> Setup {
+/// the window takes it. With them the other place's folders (`Services::also`): the profile's for
+/// a portable copy, `VibeBoot-data` beside the exe for an installed one; none for a dev home.
+pub fn folders() -> (Setup, Vec<PathBuf>) {
     // Live checks only: a dev home stands in for the app's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     let dev_home = std::env::var_os("VIBEBOOT_DEV_HOME").map(PathBuf::from);
     #[cfg(not(feature = "dev-hooks"))]
     let dev_home: Option<PathBuf> = None;
     let exe = std::env::current_exe().ok();
-    crate::portable::setup(exe.as_deref(), crate::host::paths(), dev_home)
+    let installed = crate::host::paths();
+    let dev = dev_home.is_some();
+    let setup = crate::portable::setup(exe.as_deref(), installed.clone(), dev_home);
+    let also = match (&setup.portable, exe.as_deref().and_then(Path::parent)) {
+        _ if dev => Vec::new(),
+        (Some(_), _) => vec![installed.config, installed.local_data],
+        (None, Some(dir)) => {
+            let beside = crate::portable::portable_paths(dir);
+            vec![beside.config, beside.local_data]
+        }
+        (None, None) => Vec::new(),
+    };
+    (setup, also)
 }
 
 impl Places for Services {
@@ -447,9 +464,13 @@ impl Places for Services {
 // opened: an `--out` inside it is refused by its text (`cli_core::off_pc_refusal`). The judging
 // is the shared guard's (`on_this_pc`, `split_on_pc`); which folders are VibeBoot's is said here.
 
-/// VibeBoot's own folders (settings, local data) split: on this PC, and not (`split_on_pc`).
+/// VibeBoot's own folders (settings, local data, and the other place's, `Services::also`) split: on
+/// this PC, and not (`split_on_pc`). Only the folders in use decide whether a command may run
+/// (`own_data_here`): the other place off this PC is just never opened.
 fn own_folders(svc: &Services) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    guard::split_on_pc(&[svc.setup.paths.config.clone(), svc.setup.paths.local_data.clone()])
+    let mut own = vec![svc.setup.paths.config.clone(), svc.setup.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    guard::split_on_pc(&own)
 }
 
 /// The refusal of a command that needs VibeBoot's own data folder (the window's journal and seen
