@@ -119,10 +119,43 @@ pub fn setup(exe: Option<&Path>, installed: Paths, dev_home: Option<PathBuf>) ->
     }
 }
 
-/// Whether the portable data folder can be written (a read-only stick cannot): a probe file made
-/// create-new and removed again, in the data folder when it is there, else beside the exe. Never
-/// on the window's thread (the stick may be slow).
+impl Setup {
+    /// A portable copy whose `VibeBoot-data` is a link: the window writes nothing through it.
+    pub fn data_is_link(&self) -> bool {
+        self.portable.as_ref().is_some_and(|(data, _)| data_root_is_link(data))
+    }
+}
+
+/// Makes `data` (`<exe folder>\VibeBoot-data`), the one folder above the data folders, right
+/// before the command line's first write: the shared library makes the data folder and the parts
+/// below it, but not a missing folder above it. Only that one folder, never the exe's folder; one
+/// already there is fine (`data_root_is_link` then says whether it may be used).
+pub fn make_data_root(data: &Path) -> std::io::Result<()> {
+    match std::fs::create_dir(data) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        r => r,
+    }
+}
+
+/// Whether `data` (`<exe folder>\VibeBoot-data`) is a link (a junction or a symbolic link). The
+/// shared library takes no link from the data folder down, but this one sits above it, where the
+/// library goes through a junction to a local disk: so the window and the command line refuse
+/// such a link themselves, or anyone holding the stick could send their writes into another
+/// folder.
+pub fn data_root_is_link(data: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::fs::symlink_metadata(data).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+}
+
+/// Whether the portable data folder can be written (a read-only stick cannot, and one that is a
+/// link is never written through): a probe file made create-new and removed again, in the data
+/// folder when it is there, else beside the exe. Never on the window's thread (the stick may be
+/// slow).
 pub fn writable(data: &Path) -> bool {
+    if data_root_is_link(data) {
+        return false;
+    }
     let dir = if data.is_dir() { data.to_path_buf() } else { data.parent().map(Path::to_path_buf).unwrap_or_default() };
     let probe = dir.join(format!(".vibeboot-probe-{}.tmp", std::process::id()));
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {

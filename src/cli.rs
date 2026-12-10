@@ -396,6 +396,22 @@ impl Services {
         &self.setup.paths.local_data
     }
 
+    /// A portable copy's `VibeBoot-data`, before a command writes into it: with `make`, made
+    /// first, right before the first write (the shared library makes the data folders below it,
+    /// but not this one; a failure to make it is left to the write that follows, which refuses in
+    /// its own words). One that is a link is refused: the library would go through it.
+    fn data_root(&self, make: bool) -> Result<(), Failure> {
+        if let Some((data, _)) = &self.setup.portable {
+            if make {
+                let _ = crate::portable::make_data_root(data);
+            }
+            if crate::portable::data_root_is_link(data) {
+                return Err(Failure::refused("VibeBoot-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(data));
+            }
+        }
+        Ok(())
+    }
+
     /// A moment (unix seconds) as local RFC 3339 with its offset.
     fn iso(&self, t: i64) -> Option<String> {
         core::rfc3339_at(t, (self.offset)(t)?)
@@ -580,17 +596,22 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
         Line::Core => Outcome { result: None, error: None },
         // Each reads the window's files in VibeBoot's own data folder (seen.json, journal.json,
         // the plans): one that is not on this PC is refused before anything there is opened.
-        l => match own_data_here(svc) {
-            Err(f) => Outcome::fail(f),
-            Ok(()) => match l {
-                Line::List(a) => list(&a, call, svc),
-                Line::History { private } => Outcome::ok(history(private, call, svc)),
-                Line::Plan(a) => write::plan_cmd(&a, svc),
-                Line::Apply { id, private } => write::apply_cmd(&id, private, svc),
-                Line::Undo { target, private } => write::undo_cmd(&target, private, svc),
-                Line::Core => Outcome { result: None, error: None },
-            },
-        },
+        // A command that may write there (plan, apply, undo, list --mark-seen) refuses a portable
+        // copy's data folder that is a link before anything is read or written.
+        l => {
+            let writes = matches!(&l, Line::Plan(_) | Line::Apply { .. } | Line::Undo { .. }) || matches!(&l, Line::List(a) if a.mark_seen);
+            match own_data_here(svc).and_then(|()| if writes { svc.data_root(false) } else { Ok(()) }) {
+                Err(f) => Outcome::fail(f),
+                Ok(()) => match l {
+                    Line::List(a) => list(&a, call, svc),
+                    Line::History { private } => Outcome::ok(history(private, call, svc)),
+                    Line::Plan(a) => write::plan_cmd(&a, svc),
+                    Line::Apply { id, private } => write::apply_cmd(&id, private, svc),
+                    Line::Undo { target, private } => write::undo_cmd(&target, private, svc),
+                    Line::Core => Outcome { result: None, error: None },
+                },
+            }
+        }
     }
 }
 

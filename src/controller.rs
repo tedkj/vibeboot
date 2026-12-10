@@ -617,13 +617,15 @@ impl App {
         let prefs_tx = prefs_writer(store.clone(), prefs_pending.clone());
         let filters = Filters { recent: prefs.recent, new_only: prefs.new_only, not_ms: prefs.not_ms(), text: String::new() };
         let local = svc.setup.paths.local_data.clone();
+        // A portable copy whose data folder is a link writes nothing through it.
+        let link = svc.setup.data_is_link();
         let session = fresh_id((svc.now)());
         let app = Rc::new(App {
             ui: ui.as_weak(),
             // VibeBoot-cli.exe may write the journal too: every write under its lock.
-            journal_store: Store::new(local.join("journal.json")).locked(),
+            journal_store: Store::new(local.join("journal.json")).locked().memory_only(link),
             // VibeBoot-cli.exe's `list --mark-seen` may record a look too: under the same lock.
-            seen_store: Store::new(local.join("seen.json")).locked(),
+            seen_store: Store::new(local.join("seen.json")).locked().memory_only(link),
             session,
             svc,
             store,

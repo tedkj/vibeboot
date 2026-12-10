@@ -59,6 +59,9 @@ pub struct Store<T> {
     not_ours: Arc<AtomicBool>,
     /// `not_ours` was told (once, until a write goes through again).
     not_ours_told: Arc<AtomicBool>,
+    /// Never written (a portable copy whose data folder is a link): the changes wait in memory,
+    /// as on a read-only stick.
+    memory_only: bool,
 }
 
 impl<T> Clone for Store<T> {
@@ -77,6 +80,7 @@ impl<T> Clone for Store<T> {
             written: self.written.clone(),
             not_ours: self.not_ours.clone(),
             not_ours_told: self.not_ours_told.clone(),
+            memory_only: self.memory_only,
         }
     }
 }
@@ -151,6 +155,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             written: Default::default(),
             not_ours: Default::default(),
             not_ours_told: Default::default(),
+            memory_only: false,
         }
     }
 
@@ -158,6 +163,13 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// journal's lock across processes first (`store_lock::for_window`).
     pub fn locked(self) -> Store<T> {
         Store { locked: true, ..self }
+    }
+
+    /// With `yes`, a store that reads its file but never writes, renames or locks anything there
+    /// (a portable copy whose data folder is a link): the changes wait in memory, as on a
+    /// read-only stick.
+    pub fn memory_only(self, yes: bool) -> Store<T> {
+        Store { memory_only: yes, ..self }
     }
 
     pub fn path(&self) -> &Path {
@@ -342,8 +354,16 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// is Ok.
     fn write_changes(&self, wait: std::time::Duration) -> Result<(), crate::store_lock::Blocked> {
         let n = lock(&self.changes).len();
-        if n == 0 {
+        if n == 0 || self.memory_only {
             return Ok(());
+        }
+        // The lock's folder is made when missing, but not a missing one above it: a fresh portable
+        // copy's `VibeBoot-data` is made first (one folder; in the profile that is AppData, always
+        // there), so the very first write takes the lock too.
+        if self.locked
+            && let Some(up) = self.path.parent().and_then(Path::parent)
+        {
+            let _ = std::fs::create_dir(up);
         }
         // Held until this returns: the read below, the changes and the write are one step for
         // every other writer of the file.

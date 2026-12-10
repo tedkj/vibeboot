@@ -57,7 +57,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // old binding is gone (`dev_probe`).
     #[cfg(feature = "dev-hooks")]
     let setup = dev_probe(setup);
-    let prefs = vibeboot::prefs::Store::new(setup.paths.config.join("prefs.json"));
+    // A portable copy whose data folder is a link reads its settings and writes nothing.
+    let prefs = vibeboot::prefs::Store::new(setup.paths.config.join("prefs.json")).memory_only(setup.data_is_link());
     let ui = vibeboot::window(prefs.clone())?;
     // The one place that names the real release-list fetcher (tests/pe.rs checks it): every test
     // hands the controller a fake, so no test goes online. This exe's unit-test build has no

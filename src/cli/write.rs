@@ -965,6 +965,10 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
             job: jd.job.map(|j| j.name().to_string()),
         });
     }
+    // A fresh portable copy has no VibeBoot-data yet: made right before the plans folder.
+    if let Err(f) = svc.data_root(true) {
+        return Outcome::fail(f);
+    }
     let plans = match plans_folder(svc, true) {
         Ok(p) => p,
         Err(r) => return Outcome::fail(plans_refused(r)),
@@ -1568,6 +1572,10 @@ pub type Look = Result<(), &'static str>;
 pub fn record_look(svc: &Services, guid: &str, now: i64, entries: &[Entry], answered: &[Location], every_task: bool) -> Look {
     let keys: Vec<String> = entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect();
     let full = every_task && answered.contains(&Location::LogonTask);
+    // A fresh portable copy has no VibeBoot-data yet: made first, so the lock can be taken.
+    if svc.data_root(true).is_err() {
+        return Err("unwritable");
+    }
     store_lock::update_locked::<crate::autostart::seen::Seen, (), ()>(&svc.local_data().join("seen.json"), store_lock::COMPANION_WAIT, STATE_CAP, |s| {
         if full { s.record_full(guid, now, &keys, answered) } else { s.record(guid, now, &keys, answered) }
         Ok(())
