@@ -135,7 +135,7 @@ A real run (on an empty data folder):
 > VibeBoot-cli.exe history
 {
   "app": "vibeboot",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "contract": 2,
   "elevated": false,
   "command": "history",
