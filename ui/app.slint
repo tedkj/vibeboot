@@ -105,7 +105,7 @@ export component AppWindow inherits Window {
     callback journal-picked(string);
     callback journal-undo();
     callback journal-undo-all();
-    // A key in the journal's list (X15A11Y-2): the row it picked, -1 when Rust did not use it.
+    // A key in the journal's list: the row it picked, -1 when Rust did not use it.
     callback journal-key(string) -> int;
     // A key nothing focused took: Up/Down, Home/End, Space, Enter, F5, Ctrl+F. True when Rust
     // used it.

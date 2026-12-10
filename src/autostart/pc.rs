@@ -48,7 +48,7 @@ pub fn reg_text(kind: u32, data: &[u8]) -> Option<String> {
     Some(String::from_utf16_lossy(&units))
 }
 
-/// One value by its whole name (RB2-1). A name holding a NUL (hidden from Registry Editor, written
+/// One value by its whole name. A name holding a NUL (hidden from Registry Editor, written
 /// with `NtSetValueKey`) is cut there by `Pc::reg_value` and would read another value (`Vis\0x`
 /// reads `Vis`, `\0Hid` the key's default): it is found in the key's listing instead, by all its
 /// units. Every side reads a value through this, so they read it alike.
@@ -115,17 +115,17 @@ pub enum Content {
 }
 
 /// Why the bytes of a file are `Content::Unreadable` when they are not handed over within their
-/// time, local or on a share (RB3-3, RB4-2; `sys::FILE_WAIT`): a share too slow, another program
+/// time, local or on a share (`sys::FILE_WAIT`): a share too slow, another program
 /// holding an oplock on it, an earlier read of it that has not returned.
 pub const SLOW: &str = "not read within 3 s (its share is slow, or another program holds it)";
 
 /// Why a file's identity is unknown when it is not read within its time (`sys::FILE_WAIT`).
 pub const LATE_IDENTITY: &str = "it did not answer within 3 s";
 
-/// Why a file was not read when its step's wait ran out (RB5-1, `sys::Step`): one location's
+/// Why a file was not read when its step's wait ran out (`sys::Step`): one location's
 /// scan, one change or one batch of signer checks charges at most its wait (`sys::STEP_WAIT`; a
 /// signer batch's `sys::SIGN_STEP`) in all to reads of one kind, five times that in time with
-/// the grace (RB7-5); once it is used up, the rest of that kind are not read one by one. (RB6-2: it
+/// the grace; once it is used up, the rest of that kind are not read one by one. (It
 /// says whose wait ran out, never that others did not answer: slow reads that all answered can
 /// use it up too, past their grace.)
 pub const SPENT: &str = "could not be read in time (VibeBoot's wait for files here ran out)";
@@ -136,7 +136,7 @@ pub fn spent(why: &str) -> bool {
     why.contains(SPENT)
 }
 
-/// Why a file was not read when too many of its kind are held up already (RB5-3, `sys::MAX_LATE`).
+/// Why a file was not read when too many of its kind are held up already (`sys::MAX_LATE`).
 pub const HELD: &str = "not read: too many files are held up by other programs";
 
 /// A file's identity and what it holds (`Content`).
@@ -197,8 +197,8 @@ pub struct Account {
 }
 
 /// Whether this account's tasks run elevated, from this process's token (its elevation type and
-/// integrity level): an elevated process's COM ignores per-user classes (RB3-2,
-/// `def::class_keys`). The app (its token filtered) and the helper (elevated) read it alike.
+/// integrity level): an elevated process's COM ignores per-user classes
+/// (`def::class_keys`). The app (its token filtered) and the helper (elevated) read it alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Elevation {
     /// It could not be told.

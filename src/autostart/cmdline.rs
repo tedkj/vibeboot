@@ -19,16 +19,16 @@
 use std::path::{Path, PathBuf};
 
 /// The longest command line Windows starts (`CreateProcess`), in UTF-16 units: an expansion
-/// stops there, and no path longer is ever looked up (IN-VibeBoot-2, IN-VibeBoot-4).
+/// stops there, and no path longer is ever looked up.
 pub const MAX_UNITS: usize = 32_767;
 
 /// The most command lines nested in one another (`cmd /c`, `conhost --headless`) that are
-/// followed; one nested deeper is not established (IN-VibeBoot-1).
+/// followed; one nested deeper is not established.
 pub const MAX_NESTING: usize = 8;
 
 /// The most places a program's name may end at (an unquoted line's spaces) that are looked up,
-/// and the most bare file names among its arguments looked for in the system folders
-/// (IN-VibeBoot-2).
+/// and the most bare file names among its arguments looked for in the system
+/// folders.
 pub const MAX_TRIES: usize = 64;
 
 /// Why what a command runs is not established: it nests deeper than VibeBoot follows.
@@ -52,7 +52,7 @@ fn push_capped(out: &mut String, units: &mut usize, push: &str) -> bool {
 
 /// `%VAR%` replaced by its value where `env` knows the name (case-insensitive is `env`'s job);
 /// anything else as written. Never slices at a byte offset from another string: it walks chars.
-/// At most `MAX_UNITS` long, as `ExpandEnvironmentStringsW`'s output is (IN-VibeBoot-4): no
+/// At most `MAX_UNITS` long, as `ExpandEnvironmentStringsW`'s output is: no
 /// longer line can be started anyway.
 pub fn expand(s: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(s.len().min(MAX_UNITS));
@@ -100,7 +100,7 @@ pub struct Command {
     /// Something odd about the line itself ("empty", "an unbalanced quote").
     pub note: Option<&'static str>,
     /// What it runs could not be established, and why (`TOO_DEEP`, `TOO_MANY_ENDS`): the entry
-    /// switches off only (the one rule, RB3).
+    /// switches off only (the one rule).
     pub unknown: Option<&'static str>,
 }
 
@@ -192,7 +192,7 @@ const FILE_EXTS: [&str; 28] = ["exe", "dll", "sys", "ocx", "cpl", "com", "scr", 
 /// URL, a share, a relative path, a full path outside `owned`, a bare file name not found in the
 /// system folders. A switch (`/x`, `-x`) names nothing (its value is looked at on its own).
 /// `tries` is how many bare names may still be looked for (`MAX_TRIES` per line): once none
-/// may, a bare file name counts as outside, since it was not found (IN-VibeBoot-2).
+/// may, a bare file name counts as outside, since it was not found.
 fn outside(c: &str, owned: &Owned, sys_dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool, tries: &mut usize) -> bool {
     if c.starts_with(['/', '-']) {
         return false;
@@ -364,7 +364,7 @@ fn program(line: &str, sys_dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool) -> 
     }
     // Unquoted: each prefix ending at a space or a tab (CreateProcess splits on both), in order;
     // the first existing file wins. A run of them is one end (the prefix is the same), and at
-    // most `MAX_TRIES` ends are looked up (IN-VibeBoot-2): past those, the program is not
+    // most `MAX_TRIES` ends are looked up: past those, the program is not
     // established.
     let mut cuts: Vec<usize> = Vec::new();
     let mut more = false;
@@ -445,7 +445,7 @@ pub fn analyze(prog: &Path, args: &str, sys_dirs: &[PathBuf], exists: &dyn Fn(&P
 }
 
 /// `analyze` of a command line nested `depth` deep in another (`cmd /c`, `conhost --headless`).
-/// One nested deeper than `MAX_NESTING` is not followed (IN-VibeBoot-1): the interpreter that
+/// One nested deeper than `MAX_NESTING` is not followed: the interpreter that
 /// hands it on stays the target, and what it runs is not established (`TOO_DEEP`). So the
 /// recursion is bounded and the work per line stays linear (each level splits the rest once).
 fn analyze_at(prog: &Path, args: &str, sys_dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool, depth: usize) -> Command {

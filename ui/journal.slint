@@ -79,7 +79,7 @@ export component JournalDialog {
     in property <bool> can-undo-all;
     in property <bool> busy;
     callback picked(string);
-    // Up/Down/Home/End/PageUp/PageDown in the list (X15A11Y-2): the row Rust picked, -1 when
+    // Up/Down/Home/End/PageUp/PageDown in the list: the row Rust picked, -1 when
     // the key is not one it uses.
     callback key(string) -> int;
     callback undo();
@@ -105,7 +105,7 @@ export component JournalDialog {
             border-width: 1px;
             border-color: Theme.line;
             // A Tab stop with the arrow keys, so one change can be picked for Undo without the
-            // mouse (X15A11Y-2); the picked row is brought into view.
+            // mouse; the picked row is brought into view.
             fs := FocusScope {
                 accessible-role: AccessibleRole.list;
                 accessible-label: "Changes";

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The most entries remembered per PC (the oldest last-seen go first).
 pub const MAX_ENTRIES: usize = 5_000;
 
-/// The most PCs remembered (X15PRV-5): a stick goes from customer to customer, and each PC's
+/// The most PCs remembered: a stick goes from customer to customer, and each PC's
 /// list is that customer's. The PCs looked at longest ago go first, told by the order of the
 /// looks, never by a PC's clock (as ScamCheck's `kept::MAX_PCS`). A hundred keeps "new since
 /// the last look" for return visits.

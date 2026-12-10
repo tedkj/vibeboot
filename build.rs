@@ -68,7 +68,7 @@ END
     let out_cli = out_dir.join("cli.rc");
     std::fs::write(&out_cli, rc("VibeBoot command line", "VibeBoot-cli", "VibeBoot-cli.exe")).unwrap();
     println!("cargo:rerun-if-changed=assets");
-    // LINK-1 (VibeLink's audit, copied for every batch-4 app): the loader takes the exe's static
+    // As in VibeLink (the same in every app that has it): the loader takes the exe's static
     // imports from System32 only, never from the exe's own (per-user, writable; on a stick,
     // anyone's) folder, which the elevated helper also starts from. LOAD_LIBRARY_SEARCH_SYSTEM32;
     // tests/pe.rs checks the load config carries it.

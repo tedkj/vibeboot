@@ -1,11 +1,11 @@
 //! Text from outside (Run value names and data, file names, task XML, service names, signer
 //! names) as it may be shown: in the window, toasts, the status line and reports. Cleaned at
 //! display only: what is handed to Windows (a value name, a task path) stays raw, as the exact
-//! UTF-16 units Windows gave (a lone surrogate included: VibeRename RR-7).
+//! UTF-16 units Windows gave (a lone surrogate included, as in VibeRename).
 
 /// Characters that change how the text around them reads without showing themselves: controls,
 /// bidirectional embeddings, overrides, isolates and marks, zero-width spaces and line
-/// separators, the soft hyphen and the Unicode tag characters (VibeLink LINK-5). The joiners
+/// separators, the soft hyphen and the Unicode tag characters. The joiners
 /// U+200C (ZWNJ) and U+200D (ZWJ) stay: emoji and Persian or Indic names need them.
 pub fn invisible(c: char) -> bool {
     c.is_control()

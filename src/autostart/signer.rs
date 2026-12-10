@@ -112,7 +112,7 @@ pub fn check(path: &std::path::Path) -> (SignInfo, Option<FileKey>) {
 
 /// How many bytes of a value `VerQueryValueW` points at (`at`, `len` bytes) lie inside the
 /// version buffer it was asked of (`buf` bytes from `start`): never a read past it, whatever
-/// the resource says (IN-VibeBoot-5). 0 when it points outside.
+/// the resource says. 0 when it points outside.
 pub fn within(start: usize, buf: usize, at: usize, len: usize) -> usize {
     match at.checked_sub(start) {
         Some(off) if off < buf => len.min(buf - off),
@@ -121,9 +121,9 @@ pub fn within(start: usize, buf: usize, at: usize, len: usize) -> usize {
 }
 
 /// The UTF-16 units `VerQueryValueW` points at (`p`, `n` bytes), read only as far as they lie
-/// inside the version buffer `buf` it was asked of (IN-VibeBoot-5). Read out of `buf`'s bytes,
+/// inside the version buffer `buf` it was asked of. Read out of `buf`'s bytes,
 /// never as a `&[u16]` carved from it: a `Vec<u8>` promises no 2-byte alignment, so such a
-/// slice would be undefined behaviour at an odd address (FA10).
+/// slice would be undefined behaviour at an odd address.
 pub fn units(buf: &[u8], p: *const u8, n: usize) -> Vec<u16> {
     let bytes = within(buf.as_ptr() as usize, buf.len(), p as usize, n);
     if bytes == 0 {
@@ -136,7 +136,7 @@ pub fn units(buf: &[u8], p: *const u8, n: usize) -> Vec<u16> {
 
 /// The Translation list `VerQueryValueW` points at (`p`, `n` bytes) as (language, code page)
 /// pairs, read only as far as it lies inside the version buffer `buf` it was asked of
-/// (IN-VibeBoot-5; `sys::company`'s own call, tested on its own since RIN1-14).
+/// (`sys::company`'s own call, tested on its own).
 pub fn translations(buf: &[u8], p: *const u8, n: usize) -> Vec<(u16, u16)> {
     units(buf, p, n).as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect()
 }

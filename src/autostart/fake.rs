@@ -77,14 +77,14 @@ pub struct FakePc {
     pub fail_delayed: Mutex<Option<String>>,
     /// How many signer checks were asked for.
     pub signs: AtomicUsize,
-    /// How many of them were asked for outside any step (`sys::Step`, RB5-3: the window's batch
+    /// How many of them were asked for outside any step (`sys::Step`: the window's batch
     /// of signer checks and a change's lock each wait one step's budget in all).
     pub signs_outside_step: AtomicUsize,
     /// Every change made, in order ("set HKCU ...\Run\Updater", "task \Up off").
     pub log: Mutex<Vec<String>>,
     next_id: AtomicUsize,
-    /// Registry strings come back as Windows' two calls hand them over into `SystemPc`'s buffers
-    /// (RB-1, RB2-7): `reg_key` into `enum_buf`, `reg_value` into `query_buf` (`read_shape`).
+    /// Registry strings come back as Windows' two calls hand them over into `SystemPc`'s buffers:
+    /// `reg_key` into `enum_buf`, `reg_value` into `query_buf` (`read_shape`).
     pub windows_reads: std::sync::atomic::AtomicBool,
     hooks: Mutex<Vec<Hook>>,
 }
@@ -125,7 +125,7 @@ fn text_kind(kind: u32) -> bool {
 }
 
 /// A string's bytes as Windows' reads hand them over into a buffer of `buf` bytes (measured live
-/// by the reviewer on 26200, rev-boot2 RB2-7): as stored, except that an odd length's last byte
+/// on 26200): as stored, except that an odd length's last byte
 /// comes back zeroed when the buffer has room for a whole NUL after the data (`buf >= len + 2`),
 /// whichever call it is. Neither call adds a missing NUL: `RegSetValueExW` adds one when it
 /// stores a string, not a read (the fake stores bytes as `NtSetValueKey` does, as given).
@@ -154,7 +154,7 @@ pub fn query_buf(len: usize) -> usize {
     b
 }
 
-/// A value's name as Windows' by-name calls take it: up to its first NUL (RB2-1).
+/// A value's name as Windows' by-name calls take it: up to its first NUL.
 fn c_name(name: &[u16]) -> &[u16] {
     &name[..name.iter().position(|&u| u == 0).unwrap_or(name.len())]
 }
@@ -271,14 +271,14 @@ impl FakePc {
         self.unreadable(p, Some("Access is denied. (os error 5)"));
     }
 
-    /// Another process holds the file open with share mode 0 (RB2-2): as `deny_bytes`, a sharing
+    /// Another process holds the file open with share mode 0: as `deny_bytes`, a sharing
     /// violation. None: it lets go.
     pub fn hold_exclusive(&self, p: &str, held: bool) {
         self.unreadable(p, held.then_some("The process cannot access the file because it is being used by another process. (os error 32)"));
     }
 
     /// Another program holds an oplock on the file and never acknowledges the break, or it sits
-    /// on a share that does not hand its bytes over (RB3-3, RB4-2): every open for its bytes (its
+    /// on a share that does not hand its bytes over: every open for its bytes (its
     /// signer check's too) blocks until it lets go (`held` false), whatever it is told; its
     /// attributes still answer. It is read as `SystemPc` reads every file, through
     /// `sys::bytes_within` (`sys::sign_within`), within `HELD_WAIT` and its step's wait.
@@ -287,21 +287,21 @@ impl FakePc {
         all.entry(lowp(Path::new(p))).or_insert_with(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))).store(held, Ordering::SeqCst);
     }
 
-    /// As `hold_bytes`, but the holder lets go `lag` after each open (RB5-1: it acknowledges the
+    /// As `hold_bytes`, but the holder lets go `lag` after each open (it acknowledges the
     /// break just after VibeBoot gave up on it, so no read of it stays out).
     pub fn lag_bytes(&self, p: &str, lag: Duration) {
         self.lag.lock().unwrap().insert(lowp(Path::new(p)), lag);
     }
 
     /// Every read of the file's identity (alone, or before its bytes) answers after `lag`, read as
-    /// `SystemPc` reads it: through `sys::within`, within `HELD_WAIT` and its step's wait (RB6-2:
-    /// a slow share; `Duration::ZERO`: a file that answers at once, but is read that way).
+    /// `SystemPc` reads it: through `sys::within`, within `HELD_WAIT` and its step's wait
+    /// (a slow share; `Duration::ZERO`: a file that answers at once, but is read that way).
     pub fn lag_identity(&self, p: &str, lag: Duration) {
         self.lag_ident.lock().unwrap().insert(lowp(Path::new(p)), lag);
     }
 
     /// The file's signer check answers after `lag`, as `SystemPc` checks it: through
-    /// `sys::sign_within`, within `sys::SIGN_WAIT` and its step's wait (RB6-4).
+    /// `sys::sign_within`, within `sys::SIGN_WAIT` and its step's wait.
     pub fn lag_sign(&self, p: &str, lag: Duration) {
         self.lag_sign.lock().unwrap().insert(lowp(Path::new(p)), lag);
     }
@@ -354,7 +354,7 @@ impl FakePc {
         dead
     }
 
-    /// A read of a dead path as `SystemPc` makes it (RB5-1): on its own thread through
+    /// A read of a dead path as `SystemPc` makes it: on its own thread through
     /// `sys::within`, within `HELD_WAIT` and its step's wait; it answers after `slow`.
     fn dead_read<T: Send + 'static>(&self, what: &'static str, p: &Path, answer: T, late: impl FnOnce(super::sys::Late) -> T) -> Option<T> {
         let l = lowp(p);
@@ -691,7 +691,7 @@ impl Pc for FakePc {
         }
         let held = self.held.lock().unwrap().get(&lowp(path)).cloned().filter(|h| h.load(Ordering::SeqCst));
         if let Some(h) = held {
-            // A held file's signer check opens it for its bytes too (RB5-3): as `SystemPc` checks
+            // A held file's signer check opens it for its bytes too: as `SystemPc` checks
             // it, within `HELD_WAIT` and its step's wait; it answers once let go.
             return super::sys::sign_within(path, HELD_WAIT, move || {
                 while h.load(Ordering::SeqCst) {

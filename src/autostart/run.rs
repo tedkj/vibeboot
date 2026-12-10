@@ -66,8 +66,8 @@ pub fn through_of(pc: &dyn Pc, c: &cmdline::Command) -> Option<String> {
     cmdline::through(c, &cmdline::Owned::from_env(&|n| pc.env(n)), &pc.sys_dirs(), &|p| pc.exists(p))
 }
 
-/// An entry's reading with what its command could not establish (`cmdline::Command::unknown`,
-/// IN-VibeBoot-1/2) as one more gap, as `def`'s own gaps are (the one rule, RB3): it then
+/// An entry's reading with what its command could not establish (`cmdline::Command::unknown`)
+/// as one more gap, as `def`'s own gaps are (the one rule): it then
 /// switches off only, bound to which entry it is (`core`).
 pub fn with_unknown(f: def::Fresh, unknown: Option<&str>) -> def::Fresh {
     let Some(why) = unknown else { return f };
@@ -100,8 +100,8 @@ pub fn entry(pc: &dyn Pc, loc: Location, v: &RegVal, key_time: Option<u64>, appr
     }
     let (hive, path) = loc.reg()?;
     // The value as a change reads it (`def::read`: `pc::value`): the listing's call hands some
-    // strings over otherwise (an odd length, RB-1), and what is shown and bound is one read. By
-    // its whole name: one holding a NUL is never read as another value (RB2-1).
+    // strings over otherwise (an odd length), and what is shown and bound is one read. By
+    // its whole name: one holding a NUL is never read as another value.
     let nul = v.name.contains(&0);
     let v = &match super::pc::value(pc, hive, path, &v.name) {
         Ok(Some((kind, data))) => RegVal { kind, data, ..v.clone() },

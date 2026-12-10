@@ -1,12 +1,12 @@
 //! VibeBoot-cli.exe's writer: `plan off|on <key>...`, `apply <plan id>`, `undo <batch> | --record
-//! <id>` (the family's contract 2, writer rules F17, F19-F23). It switches this user's own entries
+//! <id>` (the family's contract 2 and its writer rules). It switches this user's own entries
 //! exactly as the window's switch does, and nothing else:
 //!
 //! - ROUTES: the window's direct routes (`changes::route` answering `Direct`: this user's Run key
 //!   and Startup folder through Windows' own StartupApproved switch under HKCU, this user's own
 //!   logon tasks through their Enabled flag). What the window sends to its admin helper (HKLM Run
 //!   and Run32, the common Startup folder, other tasks, services) is done ONLY from a shell the
-//!   person already elevated (LOOSEN Q5, the owner's direction of 2026-11-25), by the helper's own
+//!   person already elevated (the owner's direction of 2026-11-25), by the helper's own
 //!   job run in this process (`elevated.rs`: the helper's request codec and `Job::act`, its
 //!   admin-only records of task switch-offs included); unelevated it is planned as `needs_admin`
 //!   and never done. The command line never raises its rights and has no route to the helper's
@@ -39,7 +39,7 @@
 //!   `undo` takes a window session back. Pending records of programs that have ended are settled
 //!   at the START of `plan`, `apply` and `undo`, in their own write, by what is there
 //!   (`settle_first`, `Journal::settle_orphan` re-decided under the lock), and the journal is read
-//!   again before any rule judges it (F22).
+//!   again before any rule judges it.
 //! - A plan is applied once: `<id>.applied` in VibeBoot's own plans folder (claimed before the
 //!   journal, started before the first change, done after), `<id>.lock` held while it runs. A plan
 //!   expires 24 hours after it was made; plan files go after 30 days.
@@ -203,7 +203,7 @@ pub fn index_of(order: &[String], key: &str) -> Option<String> {
 /// MachineGuid and this account's SID (neither is ever in a document), each part with its length.
 /// So two listings with the same entries have the same id, any change of a key or of the set
 /// changes it, and the id cannot be used to test a guess at an account name that a key hides
-/// without those two ids (F11: no id an outside reader can tie to a masked value).
+/// without those two ids (no id an outside reader can tie to a masked value).
 pub fn list_id(guid: &str, sid: &str, order: &[String]) -> String {
     let mut h = def::Sha256::new();
     let mut put = |b: &[u8]| {
@@ -367,7 +367,7 @@ fn undo_basis(e: &Entry, j: Option<&Journal>, guid: &str, shared: bool) -> Resul
     }
     let req = j.undo_request(&r.id).map_err(|_| "not_undoable")?;
     let read = Fresh { def: r.def.unwrap_or(req.def), core: r.core.unwrap_or(req.def), off_only: None };
-    // BOOTW-N-10: the whole entry as that record left it, not only its switch: an Undo is bound
+    // The whole entry as that record left it, not only its switch: an Undo is bound
     // to the definition (what it runs) the record kept, so one whose command was rewritten since
     // would be refused at apply (changed). It is the window's plain switch then.
     if changes::reading(e).map(|now| now.def) != Some(read.def) {
@@ -444,7 +444,7 @@ pub fn judge(rules: &Rules, e: &Entry, f: &Facts, on: bool) -> Judged {
             Err(_) => (req, reading, None, None),
         },
         // A service switched back on goes back to what the journal recorded (its delayed flag
-        // included), else to what VibeBoot's note in its key says: the window's `flip` (FS8).
+        // included), else to what VibeBoot's note in its key says: the window's `flip`.
         (true, Some(_)) => {
             let mut req = req;
             if let switch::Data::ServiceStart { start: 2, .. } = req.new {
@@ -600,7 +600,7 @@ fn journal_damaged() -> Failure {
     Failure::refused("The journal cannot be read as one, so nothing was changed: the window repairs it.", "journal_damaged")
 }
 
-/// The journal could not take the batch's pending records (F17): nothing was changed.
+/// The journal could not take the batch's pending records: nothing was changed.
 fn journal_refusal(r: store_lock::Refused<&'static str>) -> Failure {
     match r {
         store_lock::Refused::Busy | store_lock::Refused::Declined(_) => Failure::new("busy", "The journal is held by VibeBoot's window or another VibeBoot program, so nothing was changed; try again."),
@@ -643,7 +643,7 @@ fn orphans_now(svc: &Services, j: &Journal, guid: &str) -> Vec<Record> {
     orphans(j, guid, &*(svc.direct)(Allow::none()))
 }
 
-/// The first step of `plan`, `apply` and `undo` (F22): this PC's pending records whose program has
+/// The first step of `plan`, `apply` and `undo`: this PC's pending records whose program has
 /// ended are settled by what is there now, in their own write of the journal (only when there is
 /// one to settle; `settle_orphan` decides again under the lock), and then the journal is read
 /// again, so every rule after this (`can_undo`, the switch-on's undo basis, an undo's pending
@@ -669,7 +669,7 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    /// Its `n`-th record (from 1: `<batch>-NN`), pending, owned by this process (F17, F26).
+    /// Its `n`-th record (from 1: `<batch>-NN`), pending, owned by this process.
     fn record(&self, n: usize, key: &str, name: &str, req: &Request, read: &Fresh, undo_of: Option<String>) -> Record {
         pending(format!("{}-{n:02}", self.id), self, key, name, req, read, undo_of)
     }
@@ -698,7 +698,7 @@ fn pending(id: String, b: &Batch, key: &str, name: &str, req: &Request, read: &F
     }
 }
 
-/// The batch's pending records in ONE write of the journal (F17), on disk before this returns.
+/// The batch's pending records in ONE write of the journal, on disk before this returns.
 fn write_pending(svc: &Services, batch: &str, recs: &[Record]) -> Result<(), Failure> {
     store_lock::update_locked::<Journal, (), &'static str>(&svc.local_data().join("journal.json"), store_lock::COMPANION_WAIT, STATE_CAP, |j| {
         // A batch id is fresh (time and 32 random bits); one met again is refused, never merged.
@@ -882,7 +882,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
     let account = pc.account();
     // Records a killed command left are settled first, so `plan on` judges the settled journal.
-    // BOOTW-N-11: a plan changes nothing, so a journal held by the window or another VibeBoot
+    // A plan changes nothing, so a journal held by the window or another VibeBoot
     // program (busy) does not refuse it: it plans on the journal as it stands and says how many
     // such records it left pending (`unsettled`; apply settles them first and judges every row
     // again).
@@ -907,7 +907,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     let mut rows: Vec<Row> = Vec::new();
     // Per row, for the document only (never the plan file): the entry's command line as list
     // shows it (the same masker), and why a switch-on is not the undo of VibeBoot's own
-    // switch-off when there is a record of one (BOOTW-N-10: `not_as_left`, its command rewritten
+    // switch-off when there is a record of one (`not_as_left`, its command rewritten
     // since, say), so the caller sees WHAT it switches on.
     let mk = Masker::new(a.private, &account, &(svc.profiles)(&*pc));
     let mut shown: Vec<RowShown> = Vec::new();
@@ -976,7 +976,7 @@ pub fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
         Ok(b) if b.len() as u64 <= PLAN_CAP => b,
         _ => return Outcome::fail(Failure::new("io", "The plan could not be saved.")),
     };
-    // BOOTP-N-1: a plan with any machine-wide row (only an elevated shell plans one) is bound in
+    // A plan with any machine-wide row (only an elevated shell plans one) is bound in
     // the helper's admin-only store before its file is saved: the elevated apply takes only a plan
     // whose exact bytes were bound, so no program of the account can write one it would take.
     if file.rows.iter().any(|r| r.job.is_some())
@@ -1283,7 +1283,7 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         Ok(c) => c,
         Err(f) => return Outcome::fail(f),
     };
-    // BOOTP-N-1: a machine-wide row comes ONLY from a plan an elevated `plan` bound in the
+    // A machine-wide row comes ONLY from a plan an elevated `plan` bound in the
     // helper's admin-only store, by these exact bytes (the one buffer read above); the binding is
     // taken (consumed) below, in an elevated shell, after the rows are judged again (that only
     // reads) and before anything is journaled or changed: a plan none of whose rows is still a
@@ -1482,7 +1482,7 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
             out.push(Done { why: Some("changed".into()), ..base });
             continue;
         };
-        // BOOTP-N-2: a machine-wide undo rests on admin-side evidence, never on the journal's word
+        // A machine-wide undo rests on admin-side evidence, never on the journal's word
         // (any program of the account can write the journal): else no_record, nothing done.
         let mark = match job.map(|jb| elevated::evidence(&*pc, &kept, jb, &req, elevated::now())) {
             Some(Err(why)) => {

@@ -5,7 +5,7 @@
 //! definition, `def` and `core`, and the Undo is bound to the one its direction takes:
 //! `switch::apply` with old and new swapped checks exactly that);
 //! otherwise "changed since; not undone". A pending record found at start is checked against the
-//! live data and settled, unless the program that wrote it still runs (`owner`, F17: the window
+//! live data and settled, unless the program that wrote it still runs (`owner`: the window
 //! and VibeBoot-cli.exe both write the file, under `store_lock`). Pure: the app reads the PC and
 //! keeps the file.
 
@@ -49,18 +49,18 @@ pub struct Record {
     /// are never undone.
     #[serde(default)]
     pub def: Option<Def>,
-    /// Which entry it was (`def::Fresh::core`): what an Undo that switches it off is bound to
-    /// (RB4-1). None in records from before it was kept: such an Undo is not offered.
+    /// Which entry it was (`def::Fresh::core`): what an Undo that switches it off is bound to.
+    /// None in records from before it was kept: such an Undo is not offered.
     #[serde(default)]
     pub core: Option<Def>,
     /// The version of the encoding `def` was made with (`def::VERSION`); 0 in records from before
     /// it was kept. A record of another version is never undone, except a Run value's
-    /// (`def::comparable`, RB2-6).
+    /// (`def::comparable`).
     #[serde(default)]
     pub def_v: u8,
     /// The change was made while part of what the entry runs could not be established, and why
     /// (`Entry::off_only`: `def` is which entry it is alone). Its Undo would switch it on, which
-    /// the rule never does on such a reading (RB3-5): it has none.
+    /// the rule never does on such a reading: it has none.
     #[serde(default)]
     pub off_only: Option<String>,
     pub old: Data,
@@ -72,7 +72,7 @@ pub struct Record {
     /// How a pending record found at start was settled.
     #[serde(default)]
     pub settled: Option<String>,
-    /// While pending: the program making the change (pid and start, F26), so nobody else settles
+    /// While pending: the program making the change (pid and start), so nobody else settles
     /// it while that program runs. None once settled, and in records from before it was kept
     /// (their writer is long gone); never written when None, so other records keep their old shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,14 +94,14 @@ pub enum NoUndo {
     UndoPending,
     /// Recorded without the entry's definition: which entry it was cannot be told.
     NoDefinition,
-    /// An on recorded before VibeBoot kept which entry it was apart from what it runs (`core`,
-    /// round 7): its Undo, a switch-off, is bound to that alone, which the record lacks (RB5-6).
+    /// An on recorded before VibeBoot kept which entry it was apart from what it runs (`core`):
+    /// its Undo, a switch-off, is bound to that alone, which the record lacks.
     NoCore,
     /// Recorded by an earlier VibeBoot that read the entry's definition another way: this one
     /// cannot tell whether it is the same entry.
     OldDefinition,
     /// Switched off while part of what it runs could not be established: switching it back on is
-    /// bound to all of what it runs, which this change never read (RB3-5).
+    /// bound to all of what it runs, which this change never read.
     OffOnly,
 }
 
@@ -172,7 +172,7 @@ impl Journal {
         if self.records.iter().any(|x| x.undo_of.as_deref() == Some(id) && x.status == Status::Pending) {
             return Err(NoUndo::UndoPending);
         }
-        // Its Undo is bound as every change is (`def::Fresh::bound`, RB4-1): one that switches it
+        // Its Undo is bound as every change is (`def::Fresh::bound`): one that switches it
         // back on to all of what it ran, one that switches it back off to which entry it was.
         if undo_on(r) && r.def.is_none() {
             return Err(NoUndo::NoDefinition);
@@ -184,7 +184,7 @@ impl Journal {
             return Err(NoUndo::OldDefinition);
         }
         // Its Undo would switch it on (back to what was there), bound to a reading that never
-        // held all of what it runs: it could never succeed (RB3-5).
+        // held all of what it runs: it could never succeed.
         if r.off_only.is_some() && undo_on(r) {
             return Err(NoUndo::OffOnly);
         }
@@ -222,7 +222,7 @@ impl Journal {
     /// journal (the file as read just now, under the journal's lock) still holds it pending and
     /// its writer is gone (`gone` on its owner; a record without one was written before owners
     /// were kept): a record another program is still working on, or one it finished meanwhile,
-    /// is never written over, and one no longer there is not put back (F17). True when replaced.
+    /// is never written over, and one no longer there is not put back. True when replaced.
     pub fn settle_orphan(&mut self, settled: Record, gone: &dyn Fn(&Owner) -> bool) -> bool {
         match self.records.iter_mut().find(|x| x.id == settled.id) {
             Some(x) if x.status == Status::Pending && x.owner.as_ref().is_none_or(gone) => {

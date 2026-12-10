@@ -239,11 +239,11 @@ pub fn windows_task(single_action: bool, signer: Option<&Signer>, borrowed: bool
 }
 
 /// `windows_task`'s words (VibeBoot's helper adds to them why a `task-undo` could not lift the
-/// lock, RB8-1).
+/// lock).
 pub const WINDOWS_TASK: &str = "Windows' own task (its program is signed by Microsoft): left alone";
 
 /// Why a task that would be Windows' own if its signer said Microsoft switches off only
-/// (RB6-1, the one rule): its signer could not be checked, whatever the cause (a check held up
+/// (the one rule): its signer could not be checked, whatever the cause (a check held up
 /// or cut short, a file held with share mode 0, a bare program name, a folder). Unknown proves
 /// nothing, so it never locks: the lock is for a task Windows proves is its own, and a task its
 /// own program can make unreadable would otherwise be one nobody can switch off. Switching it
@@ -253,16 +253,16 @@ pub fn unchecked_task(single_action: bool, signer: Option<&Signer>, borrowed: bo
     (single_action && !borrowed && matches!(signer, Some(Signer::Unknown(_)))).then_some("its program's signer could not be checked")
 }
 
-/// What a switch-off of a startup file the scan could not tell apart is bound to (RB6-2): its
+/// What a switch-off of a startup file the scan could not tell apart is bound to: its
 /// identity was not read for want of time (its step's wait ran out). No digest is this one, so
 /// a request bound to it is never `apply`'d as it is (`binds` never matches it: refused); the
 /// change binds it first (`bind_now`).
 pub const UNBOUND: Def = Def([0; 32]);
 
-/// A switch-off bound to `UNBOUND`, bound now (RB6-2): to which entry it is as the change reads
+/// A switch-off bound to `UNBOUND`, bound now: to which entry it is as the change reads
 /// it (a few reads of one file, each within its own limit). An off never runs anything, so
 /// binding it to the file that is there when it is made is safe; an on is never bound this
-/// way. The change worker runs the binds of a whole batch in one step (RB7-2, `Ctx::run`): one
+/// way. The change worker runs the binds of a whole batch in one step (`Ctx::run`): one
 /// not read before that step's wait ran out is refused in `LATE_BIND`'s words. Err: the refusal.
 pub fn bind_now(pc: &dyn Pc, r: &Request) -> Result<(Request, def::Fresh), Outcome> {
     if r.def != UNBOUND || r.new.on() != Some(false) {
@@ -277,7 +277,7 @@ pub fn bind_now(pc: &dyn Pc, r: &Request) -> Result<(Request, def::Fresh), Outco
 }
 
 /// The words for a switch-off bound when it is made whose file was not read before its batch's
-/// wait ran out (RB7-2): nothing was written.
+/// wait ran out: nothing was written.
 pub const LATE_BIND: &str = "which file it is could not be read in time (VibeBoot's wait for files here ran out), so it was not switched off: try again";
 
 /// The words for an Undo whose entry is not as the change left it (its switch moved since, or the
@@ -303,7 +303,7 @@ pub fn off_only_words(why: &str) -> String {
 /// The entry is still the one the request was made on: there, its definition the request's (not
 /// one put in its place under the same name since; unknown is never a match; `Fresh::binds`), its
 /// switch data the request's old. One part of whose run could not be established is switched off
-/// only (the one rule, RB3: `def::Fresh::off_only`). Err: the refusal.
+/// only (the one rule: `def::Fresh::off_only`). Err: the refusal.
 fn still(pc: &dyn Pc, r: &Request) -> Result<(), Outcome> {
     let (now, exists) = read(pc, r.location, &r.ident).map_err(|e| Outcome::Refused(format!("could not be read ({e})")))?;
     if !exists {
@@ -321,7 +321,7 @@ fn still(pc: &dyn Pc, r: &Request) -> Result<(), Outcome> {
 }
 
 /// A reading of the entry (the change's own, or the snapshot the Windows-own lock is judged on)
-/// is the request's entry, and the request a switch the rule allows on it (RB3: off only, when
+/// is the request's entry, and the request a switch the rule allows on it (off only, when
 /// part of what it runs could not be established), or the refusal.
 fn same(f: Result<def::Fresh, String>, r: &Request) -> Result<(), Outcome> {
     match f {
@@ -337,7 +337,7 @@ fn same(f: Result<def::Fresh, String>, r: &Request) -> Result<(), Outcome> {
 /// A Run value's or startup shortcut's reading as the list reads it (`run::entry`,
 /// `folders::entry`): its definition with what its command could not establish
 /// (`cmdline::Command::unknown`, past the nesting or the ends VibeBoot follows) folded in as a gap
-/// (`run::with_unknown`), both from one read of the entry (RIN1-11). The task and service arms
+/// (`run::with_unknown`), both from one read of the entry. The task and service arms
 /// judge on such a reading already (`scan::task_snapshot`, the service's `with_unknown`). Any
 /// other startup file runs no command line of its own: its reading is `def::read`'s. None: gone.
 fn command_reading(pc: &dyn Pc, loc: Location, ident: &Ident) -> Result<Option<def::Fresh>, String> {
@@ -372,17 +372,17 @@ fn command_reading(pc: &dyn Pc, loc: Location, ident: &Ident) -> Result<Option<d
     }
 }
 
-/// Make one change: check, act, read back. The check runs first and again right before the write
-/// (RB-4): a task's or service's lock needs its signer, which can take seconds on a share. One
-/// step (`sys::step`, RB5-1): its file reads wait at most 25 s in all per kind, however many
-/// (`sys::STEP_WAIT` and its grace), and its one signer check its own `sys::SIGN_WAIT` (20 s,
-/// RB6-4) on top.
+/// Make one change: check, act, read back. The check runs first and again right before the write:
+/// a task's or service's lock needs its signer, which can take seconds on a share. One
+/// step (`sys::step`): its file reads wait at most 25 s in all per kind, however many
+/// (`sys::STEP_WAIT` and its grace), and its one signer check its own `sys::SIGN_WAIT` (20 s)
+/// on top.
 pub fn apply(pc: &dyn Pc, r: &Request) -> Outcome {
     super::sys::step(|| apply_now(pc, r, false))
 }
 
 /// The Journal Undo of VibeBoot's own recorded change (`journal::Journal::undo_request`): as
-/// `apply`, with one difference (RB7-1). A task VibeBoot switched off while its signer was not
+/// `apply`, with one difference. A task VibeBoot switched off while its signer was not
 /// known (or not Microsoft's), which reads as Windows' own since, is switched back on: putting
 /// back what VibeBoot found is VibeBoot undoing its own change, so the Windows-own lock does not
 /// refuse it. Only that direction (an Undo that switches a locked task off is refused, as any
@@ -391,17 +391,17 @@ pub fn apply(pc: &dyn Pc, r: &Request) -> Outcome {
 /// signer still refuses it (`unchecked_task`). Every other switch-on of a locked task is
 /// refused. That the request is such an Undo is the caller's to know: the app's for the user's
 /// own task (no elevated step), and VibeBoot's helper calls it only with its own admin-only record
-/// of that off (RB8-1); a port's helper must hold the same, never the journal's word.
+/// of that off; a port's helper must hold the same, never the journal's word.
 pub fn undo(pc: &dyn Pc, r: &Request) -> Outcome {
     super::sys::step(|| apply_now(pc, r, true))
 }
 
-/// FS8: why a service was not switched to Manual: its note could not be kept.
+/// Why a service was not switched to Manual: its note could not be kept.
 pub const NOT_NOTED: &str = "VibeBoot could not keep its note of this change in the service's own settings (what lets it show the service and switch it back on later), so it was not switched off: nothing was changed";
 
 fn apply_now(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
     let o = apply_once(pc, r, undo);
-    // FS8: switched back on: VibeBoot's note in the service's key goes (a failed or half-done
+    // Switched back on: VibeBoot's note in the service's key goes (a failed or half-done
     // switch keeps it, so the service stays listed and switchable).
     if o == Outcome::Done
         && let (Ident::Service { name }, Data::ServiceStart { start: 2, .. }) = (&r.ident, &r.new)
@@ -420,7 +420,7 @@ fn apply_once(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
     }
     let wrote = match (&r.ident, &r.new) {
         (Ident::Value { name } | Ident::File { name, .. }, Data::Approved(Some(b))) => {
-            // RIN1-11: judged, as tasks and services are, on the reading with what its command
+            // Judged, as tasks and services are, on the reading with what its command
             // could not establish as a gap: a switch-on of a Run value or shortcut nested past
             // what VibeBoot follows is refused whatever the request (or an old record) is bound
             // to; an off goes through, bound to which entry it is. `still` then checks again.
@@ -459,7 +459,7 @@ fn apply_once(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
             if let Err(o) = same(d, r) {
                 return o;
             }
-            // Its own step (RB6-4): the whole time a signer check may take, not what is left
+            // Its own step: the whole time a signer check may take, not what is left
             // of the change's.
             let sign = e.target.as_ref().map(|tg| super::sys::sign_step(|| pc.sign(tg).0.signer));
             let single = e.task.as_ref().is_some_and(|f| f.actions == 1);
@@ -494,7 +494,7 @@ fn apply_once(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
                 return Outcome::Refused("its program could not be told from its settings".into());
             };
             // The lock is judged on the request's own service, not one put in its place since.
-            // One part of whose run could not be read is never Windows' own (RB3): its program's
+            // One part of whose run could not be read is never Windows' own: its program's
             // signer says nothing of its DLL.
             // What its command could not establish is a gap here too (`run::with_unknown`).
             let fresh = super::run::with_unknown(def::service(pc, &svc, hosted), unknown);
@@ -513,7 +513,7 @@ fn apply_once(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
             if let Err(o) = still(pc, r) {
                 return o;
             }
-            // FS8: the note first, in the service's own key: no note, no switch to Manual.
+            // The note first, in the service's own key: no note, no switch to Manual.
             if *start == 3
                 && let Data::ServiceStart { start: was, delayed: was_delayed } = &r.old
                 && let Err(e) = services::keep_off_note(pc, name, *was, *was_delayed)
@@ -542,7 +542,7 @@ fn apply_once(pc: &dyn Pc, r: &Request, undo: bool) -> Outcome {
 
 /// The request that switches an entry `on` or off from `old`, at `now` (FILETIME), bound to the
 /// entry's definition as the list read it (`read`) as the one rule binds it (`Fresh::bound`: an
-/// off to which entry it is, an on to all of what it runs, RB4-1): None when the entry has no
+/// off to which entry it is, an on to all of what it runs): None when the entry has no
 /// switch or its data has a form VibeBoot does not touch.
 pub fn request_for(location: Location, ident: &Ident, read: &def::Fresh, old: &Data, on: bool, now: u64) -> Option<Request> {
     let new = match old {

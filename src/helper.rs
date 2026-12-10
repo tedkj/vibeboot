@@ -14,7 +14,7 @@
 //! overlapped, first instance only, byte mode, remote clients rejected, one instance, a DACL with
 //! the current user's SID and elevated Administrators (an administrator's password typed at the
 //! prompt runs the helper as that administrator). Then it relaunches its own exe from its final path
-//! (`GetFinalPathNameByHandleW`, VibeLink R-LINK-1) with `ShellExecuteExW` verb `runas`, the window
+//! (`GetFinalPathNameByHandleW`, as in VibeLink) with `ShellExecuteExW` verb `runas`, the window
 //! as owner: `VibeBoot.exe --helper <job> <pipe>`. One UAC prompt per job; declining changes
 //! nothing. The pipe is listening before the launch, so a helper that connects and ends at once
 //! is still seen. Both ends check each other: the client must be the PID ShellExecuteEx returned,
@@ -56,7 +56,7 @@ pub const MAX_ITEMS: usize = 64;
 /// The longest result text.
 pub const MAX_TEXT: usize = 512;
 
-/// `Job`, `Job::ALL` and each job's `--helper` name from one list (review RRC-2), so `ALL` can't
+/// `Job`, `Job::ALL` and each job's `--helper` name from one list, so `ALL` can't
 /// miss a job: `from_name`, `from_code` and the tests all go through it. A variant outside the
 /// list does not compile (`name` has no arm for it).
 macro_rules! jobs {
@@ -84,10 +84,10 @@ jobs! {
     StartupSet => "startup-set",
     TaskSet => "task-set",
     ServiceStart => "service-start",
-    /// The Journal Undo of VibeBoot's own recorded change of a task (RB7-1): as `TaskSet`, except
+    /// The Journal Undo of VibeBoot's own recorded change of a task: as `TaskSet`, except
     /// that switching a task back on that reads as Windows' own since is done by `switch::undo`
     /// (the lock lifted) when the helper holds its own record of switching that task off
-    /// (RB8-1, `records`: admin-only, the same task with the same whole definition, used once,
+    /// (`records`: admin-only, the same task with the same whole definition, used once,
     /// 30 days). The journal is the app's, in a folder the user can write: its word alone never
     /// lifts the lock. Without a record the item is done as `TaskSet` does it.
     TaskUndo => "task-undo",
@@ -130,7 +130,7 @@ impl Job {
         }
     }
 
-    /// The job a Journal Undo goes to: a task's is `TaskUndo` (RB7-1), any other its change's.
+    /// The job a Journal Undo goes to: a task's is `TaskUndo`, any other its change's.
     pub fn for_undo(loc: Location) -> Option<Job> {
         match loc {
             Location::LogonTask => Some(Job::TaskUndo),
@@ -146,7 +146,7 @@ impl Job {
     /// One item of the job, checked and done: a `TaskUndo` that switches its task back on by
     /// `records::undo_on` (the lock lifted only with the helper's own record of that off), every
     /// other item by `switch::apply`. A task switch-off or an all-users startup entry's switch-off
-    /// the helper made is recorded in `kept` once done (the startup ones since BOOTP-N-2: the
+    /// the helper made is recorded in `kept` once done (the startup ones as well: the
     /// admin-side evidence VibeBoot-cli.exe's elevated undo requires; the window's own Undo does
     /// not read them); a record that cannot be kept leaves the off done, and its Undo says there
     /// is no record.
@@ -605,7 +605,7 @@ pub fn execute(pc: &dyn Pc, items: &[Request]) -> Vec<Outcome> {
 
 /// The helper's command line, `--helper <job> <pipe>`: the one copy of its shape. The elevated
 /// relaunch passes it (joined with spaces: no part has one) and the pe test starts the exe with
-/// it, so the two can't drift apart (review RRC-1).
+/// it, so the two can't drift apart.
 pub fn args(job: Job, pipe: &str) -> [String; 3] {
     ["--helper".into(), job.name().into(), pipe.into()]
 }
@@ -691,7 +691,7 @@ impl ElevError {
 }
 
 /// Why a job's request was not sent although its helper had connected: `connected` said no (the
-/// journal's lock stayed taken, so the pending records could not go to disk first, F17).
+/// journal's lock stayed taken, so the pending records could not go to disk first).
 pub const NOT_SENT: &str = "the journal was busy, so nothing was sent to the helper; try again";
 
 /// The helper's exit code when it could not open the app's process to check it is VibeBoot: it
@@ -921,7 +921,7 @@ pub mod sys {
         }
     }
 
-    /// The path the elevated helper is started from: this exe's final path (R-LINK-1: the
+    /// The path the elevated helper is started from: this exe's final path (the
     /// elevated token has its own drive letters, so a subst or mapped letter is resolved away).
     pub fn launch_path() -> Option<Vec<u16>> {
         own_exe().map(|p| launch_path_of(&p))

@@ -347,7 +347,7 @@ pub struct ServiceFacts {
     pub delayed: bool,
     pub state: String,
     pub kind: u32,
-    /// FS8: VibeBoot's own note in the service's key says it switched it to Manual from
+    /// VibeBoot's own note in the service's key says it switched it to Manual from
     /// Automatic: its delayed flag then (switching it back on puts that back).
     pub was_delayed: Option<bool>,
 }
@@ -401,9 +401,9 @@ pub struct Entry {
     /// it and is made only while the entry still has it. None: it could not be read (no switch).
     pub def: Option<def::Def>,
     /// Which entry it is, apart from what it runs (`def::Fresh::core`): what a switch-off is
-    /// bound to (RB4-1). None with `def`.
+    /// bound to. None with `def`.
     pub core: Option<def::Def>,
-    /// Part of what it runs could not be established, and why (the one rule, RB3: a startup
+    /// Part of what it runs could not be established, and why (the one rule: a startup
     /// file's bytes or shortcut, a COM handler, a service's DLL): `def` is then which entry it is
     /// alone, and VibeBoot switches it off, never on (`def::Fresh::off_only`, `def::bind`).
     pub off_only: Option<String>,

@@ -1,4 +1,4 @@
-//! The helper's own records of the task switch-offs it made (RB8-1, AUDIT-1 round 11), kept where
+//! The helper's own records of the task switch-offs it made, kept where
 //! only administrators can write: `HKLM\SOFTWARE\VibeBoot` on the real PC, one REG_BINARY JSON
 //! value per off, named by its 128-bit id (the family's pattern: VibePath's and VibeScamCheck's
 //! undo records). The journal in `%LOCALAPPDATA%\VibeBoot` (or the stick) is for showing and
@@ -23,7 +23,7 @@
 //! protected DACL of SYSTEM and Administrators, nobody else), and its owner and DACL are checked
 //! before every use (`admin_only`). The helper takes the store as `&dyn Store`: tests keep records
 //! in memory (`Memory`), so no test reaches HKLM. The real create, open and owner/DACL check run
-//! in one test, on throwaway keys under HKCU (`hklm::tests`, RB9-2).
+//! in one test, on throwaway keys under HKCU (`hklm::tests`).
 
 use crate::autostart::def::{self, Def};
 use crate::autostart::pc::Pc;
@@ -46,7 +46,7 @@ pub const MAX_BYTES: usize = 16 * 1024;
 /// A record's life: 30 days from the off.
 pub const MAX_AGE: i64 = 30 * 24 * 60 * 60;
 /// How far ahead of the clock a record may be stamped and still be good (a clock set back a
-/// little). One further ahead is refused until the clock catches up (RB9-5, RB10-4).
+/// little). One further ahead is refused until the clock catches up.
 pub const SKEW: i64 = 24 * 60 * 60;
 
 /// Why a locked task's Undo is refused (said after `switch::WINDOWS_TASK`).
@@ -148,7 +148,7 @@ pub fn expired(at: i64, now: i64) -> bool {
 }
 
 /// A record made at `at` is stamped more than `SKEW` ahead of `now`: the clock was set back
-/// after the off. Refused, never deleted for it (RB10-4).
+/// after the off. Refused, never deleted for it.
 pub fn ahead(at: i64, now: i64) -> bool {
     at.saturating_sub(now) > SKEW
 }
@@ -264,7 +264,7 @@ pub fn mark_used(s: &dyn Store, name: &str, r: &Record, now: i64) -> Result<(), 
 }
 
 /// After a task switch-off the helper made (done): record it, with the task's whole definition
-/// as it reads now, only while that reading is still the task the off was bound to (RB9-5: one
+/// as it reads now, only while that reading is still the task the off was bound to (one
 /// replaced under its path since the write gets none, so a record never attests a definition
 /// the helper did not switch off). Err: no record was kept (its Undo will say so).
 pub fn keep_off(pc: &dyn Pc, s: &dyn Store, r: &Request) -> Result<(), String> {
@@ -279,7 +279,7 @@ pub fn keep_off(pc: &dyn Pc, s: &dyn Store, r: &Request) -> Result<(), String> {
     record_off(s, &id, &path, def, now())
 }
 
-// ---------- plans bound by an elevated VibeBoot-cli.exe `plan` (BOOTP-N-1) ----------
+// ---------- plans bound by an elevated VibeBoot-cli.exe `plan` ----------
 
 /// The name prefix of a plan's binding (`plan-<16 hex digits>`): never a record's name (records
 /// are named by 32 hex digits), so `records` and its prune leave bindings alone.
@@ -451,7 +451,7 @@ mod hklm {
     }
 
     /// `create` under any root, kept or `REG_OPTION_VOLATILE` (the tests use a throwaway volatile
-    /// key of HKCU's, never HKLM: RB9-2, VibeScamCheck's RU-6, RB10-2).
+    /// key of HKCU's, never HKLM, as in VibeScamCheck).
     fn create_at(root: HKEY, sub: &str, options: REG_OPEN_CREATE_OPTIONS) -> Result<Key, String> {
         let sddl = wide(SDDL);
         let mut psd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
@@ -524,7 +524,7 @@ mod hklm {
     }
 
     /// A descriptor's owner and DACL (the owner read and the ACE walk), judged by `admin_only`.
-    /// Apart from the key, so tests judge descriptors made from SDDL on any PC (RB10-1).
+    /// Apart from the key, so tests judge descriptors made from SDDL on any PC.
     fn judged(psd: PSECURITY_DESCRIPTOR) -> Result<(), String> {
         let mut owner: PSID = std::ptr::null_mut();
         let mut dflt = 0;

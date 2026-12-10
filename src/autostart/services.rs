@@ -113,7 +113,7 @@ pub fn service_dll(pc: &dyn Pc, name: &str) -> Option<PathBuf> {
     None
 }
 
-/// FS8: the note VibeBoot's helper keeps in a service's own key when it switches it to Manual:
+/// The note VibeBoot's helper keeps in a service's own key when it switches it to Manual:
 /// what it was (Automatic, delayed or not). It lives with the service, machine-wide, written
 /// where only administrators can write and read by anyone who can read the service: the list
 /// shows the service, switchable back on, whatever became of the journal (a read-only stick, a

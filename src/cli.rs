@@ -29,7 +29,7 @@
 //! garbled file aside on its next save); the readers show a pending journal record pending, never
 //! settled; no look is recorded unless `list --mark-seen` asks for it (then as the window's scan
 //! records one, through `store_lock::update_locked` on seen.json). The writer writes the journal
-//! only through `store_lock::update_locked` (F17).
+//! only through `store_lock::update_locked`.
 //!
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out` checked before any work, the panic
@@ -617,7 +617,7 @@ fn read_state<T: serde::de::DeserializeOwned>(svc: &Services, path: &Path) -> St
     }
 }
 
-// ---------- withholding, at the source (F9, F10) ----------
+// ---------- withholding, at the source ----------
 
 /// The profile folders Windows shares between accounts: kept in paths.
 const SHARED_PROFILES: [&str; 4] = ["public", "default", "default user", "all users"];
@@ -804,7 +804,7 @@ fn hidden(c: char) -> bool {
 }
 
 /// A key with every `hidden` character written as visible text (`\u{200b}`), and whether one was:
-/// lossless, never cleaned, cut or decoded back (BOOT-N-6, VibeServe's `escape_hidden`).
+/// lossless, never cleaned, cut or decoded back (as VibeServe's `escape_hidden`).
 fn escape_hidden(s: &str) -> (String, bool) {
     if !s.chars().any(hidden) {
         return (s.to_string(), false);
@@ -884,7 +884,7 @@ fn note_codes(text: &str) -> Vec<&'static str> {
 }
 
 /// What an entry's "through" is, as a code and the two typed parts the command line's shape
-/// shows (BOOT-N-2, N-5): the file or address handed on and the program it is handed to, each
+/// shows: the file or address handed on and the program it is handed to, each
 /// only when one of the shapes (`shapes`: the command's and the expanded command's, masked) holds
 /// that very token. Never the scanner's sentence: a COM handler's scriptlet address or assembly,
 /// an off-only reason or a switch's value would come through it.
@@ -1033,10 +1033,10 @@ impl Masker {
 
     /// An entry's key: exact with `--private` unless it holds a web address; else masked as other
     /// text (`key_masked` says so).
-    /// Never cleaned or cut (BOOT-N-6): a character that shows as nothing is written as visible
+    /// Never cleaned or cut: a character that shows as nothing is written as visible
     /// text (`key_escaped`), so the key stays one to one with the engine's.
     fn key(&self, k: &str) -> (String, bool, bool) {
-        // BOOT-R-1: a web address in a key (a Run value NAMED like one) is cut as in every other
+        // A web address in a key (a Run value NAMED like one) is cut as in every other
         // outside text (`urls`), also with --private (as `tx`); `key_masked` says so, and plan
         // takes such an entry by its index.
         let text = self.text(k);

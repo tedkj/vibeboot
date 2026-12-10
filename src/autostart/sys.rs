@@ -16,7 +16,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, FILETIME};
 use windows_sys::Win32::System::Registry::*;
 
-/// How long a file may take to answer, wherever it is (RB3-3, RB4-2): its identity and bytes, a
+/// How long a file may take to answer, wherever it is: its identity and bytes, a
 /// folder's listing, whether it is there.
 pub const FILE_WAIT: Duration = Duration::from_secs(3);
 /// How long a shortcut may take to be read through the shell.
@@ -24,26 +24,26 @@ const LNK_WAIT: Duration = Duration::from_secs(10);
 /// How long a signature check may take (it reads the whole file, and maybe a catalog).
 pub const SIGN_WAIT: Duration = Duration::from_secs(20);
 /// How long one step (one location's scan, one change, one batch's late binds: `step`) waits
-/// in all on reads of one kind (RB5-1): each read waits at most what is left; once it is used
+/// in all on reads of one kind: each read waits at most what is left; once it is used
 /// up, the step's remaining reads of that kind are late at once (`pc::SPENT`). What answered
 /// reads take inside their grace is not charged (`GRACE`, at most `GRACE_IN_ALL` times this per
-/// kind), so the real worst case is 25 s per kind of read per step (5 s charged, 20 s of grace;
-/// RB7-5), never one limit per entry.
+/// kind), so the real worst case is 25 s per kind of read per step (5 s charged, 20 s of grace),
+/// never one limit per entry.
 pub const STEP_WAIT: Duration = Duration::from_secs(5);
-/// What a read that answers may take before it costs its step anything (RB6-2): a healthy read,
+/// What a read that answers may take before it costs its step anything: a healthy read,
 /// however slow the disk, spends none of the wait; a read given up on costs all of its wait.
 pub const GRACE: Duration = Duration::from_millis(250);
-/// How much grace a step gives one kind of read in all (`GRACE_IN_ALL` times its wait, RB6-2):
+/// How much grace a step gives one kind of read in all (`GRACE_IN_ALL` times its wait):
 /// past it, an answered read costs all it took, so files that each answer just inside the grace
 /// (an oplock acknowledged after 240 ms) cost a bounded time too, never N graces.
 const GRACE_IN_ALL: u32 = 4;
-/// The same for one batch of signer checks, across the window's four signer workers (RB5-3):
+/// The same for one batch of signer checks, across the window's four signer workers:
 /// this PC's 233 targets take about 6 s of checks in all, so a slow disk has ten times that.
 /// With the grace, about 300 s of checks per batch (60 s charged, 240 s of grace, which takes 960
-/// answered checks of 250 ms; RB7-5), spread over the four workers. Each worker asks what is
+/// answered checks of 250 ms), spread over the four workers. Each worker asks what is
 /// left before its check starts, so the three others' last checks can each run on to their
-/// `SIGN_WAIT` after the wait is used up: at most 360 s of checks, about 90 s on the clock
-/// (RB8-4).
+/// `SIGN_WAIT` after the wait is used up: at most 360 s of checks, about 90 s
+/// on the clock.
 pub const SIGN_STEP: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
@@ -87,7 +87,7 @@ fn last_write(k: &Key) -> Option<u64> {
 }
 
 /// A string stored without its NUL is handed over (and sized) with room for one: two bytes over
-/// the cap are that NUL, not data (R-BOOT-7). Both registry reads (`value_at`, `reg_value`) take
+/// the cap are that NUL, not data. Both registry reads (`value_at`, `reg_value`) take
 /// this rule.
 const ROOM: usize = super::pc::MAX_VALUE + 2;
 
@@ -123,7 +123,7 @@ fn value_at(k: &Key, i: u32, name: Vec<u16>, kind: u32, size: usize) -> RegVal {
     }
 }
 
-/// Reads given up on that have not returned yet, by kind and path, and how many (RB4-2, RB4-7).
+/// Reads given up on that have not returned yet, by kind and path, and how many.
 /// A path with a read of a kind out is not read that way again until it returns: the late
 /// answer comes at once, so a file held for good (an oplock that is never acknowledged, a share
 /// that hangs) keeps one thread and handle per kind of read however often it is scanned, never
@@ -143,9 +143,9 @@ fn late_reads() -> MutexGuard<'static, BTreeMap<(&'static str, String), usize>> 
 pub(super) enum Late {
     /// Not within its own time limit, or an earlier read of it that was not is still out.
     Slow,
-    /// Its step's wait for reads of its kind ran out (RB5-1, `Step`): not read one by one.
+    /// Its step's wait for reads of its kind ran out (`Step`): not read one by one.
     Spent,
-    /// `MAX_LATE` reads of its kind are held up already (RB5-3): not started.
+    /// `MAX_LATE` reads of its kind are held up already: not started.
     Full,
 }
 
@@ -160,13 +160,13 @@ impl Late {
     }
 }
 
-/// One step's wait budget (RB5-1): one location's scan, one change, one batch of signer checks.
+/// One step's wait budget: one location's scan, one change, one batch of signer checks.
 /// Each kind of read may wait `each` in all within it, however many entries it has, so N held or
 /// unreachable files cost one budget per kind, never N limits one after another. Shared by the
 /// threads that `run` in it (the signer workers).
 pub struct Step {
     each: Duration,
-    /// Per kind: the wait spent, and the grace given (RB6-2).
+    /// Per kind: the wait spent, and the grace given.
     used: Mutex<BTreeMap<&'static str, (Duration, Duration)>>,
 }
 
@@ -203,7 +203,7 @@ impl Step {
         self.each.saturating_sub(self.used().get(what).map(|u| u.0).unwrap_or_default())
     }
 
-    /// A read of kind `what` took `d` (RB6-2): one that answered costs only what it took past
+    /// A read of kind `what` took `d`: one that answered costs only what it took past
     /// `GRACE`, while the step's grace for the kind lasts; one given up on costs all of it.
     fn spend(&self, what: &'static str, d: Duration, answered: bool) {
         let mut used = self.used();
@@ -224,15 +224,15 @@ pub fn step<T>(f: impl FnOnce() -> T) -> T {
     Step::new(STEP_WAIT).run(f)
 }
 
-/// Run `f`, one change's signer check, as a step of its own (RB6-4): the whole `SIGN_WAIT` it
+/// Run `f`, one change's signer check, as a step of its own: the whole `SIGN_WAIT` it
 /// asks for, never what is left of the change's own step.
 pub fn sign_step<T>(f: impl FnOnce() -> T) -> T {
     Step::new(SIGN_WAIT).run(f)
 }
 
 /// Run `f`, a read of kind `what` of `path`, on a thread of its own and wait at most `limit` for
-/// it (RB4-2: every file read, local or on a share), and at most what is left of this thread's
-/// step for that kind (`Step`, RB5-1). Err: it did not answer in time, or an earlier read of it
+/// it (every file read, local or on a share), and at most what is left of this thread's
+/// step for that kind (`Step`). Err: it did not answer in time, or an earlier read of it
 /// that was given up on has not returned yet (`LATE`), or why it was not started.
 pub(super) fn within<T: Send + 'static>(what: &'static str, path: &Path, limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> Result<T, Late> {
     let key = (what, path.to_string_lossy().to_lowercase());
@@ -327,14 +327,14 @@ pub fn file_key(f: &std::fs::File) -> Option<FileKey> {
     k.usable().then_some(k)
 }
 
-/// What the scan says of a startup target that is not on a disk of this PC (X15PRV-1,
-/// X15R2BC-4): it is never opened. Opening it could contact another computer by itself (SMB, or
+/// What the scan says of a startup target that is not on a disk of this PC:
+/// it is never opened. Opening it could contact another computer by itself (SMB, or
 /// WebDAV through WebClient) with this account's sign-in, right as the scan runs; a scammer's
 /// planted entry would learn the PC is being looked at. Windows contacts it only when the entry
 /// runs.
 pub const NOT_LOCAL: &str = "on a network or device path, not opened";
 
-/// Whether a path is anything but a file on a local disk (X15PRV-1, X15R2BC-4): an allowlist.
+/// Whether a path is anything but a file on a local disk: an allowlist.
 /// Only a drive letter path (`C:\...`, also as `\\?\C:\`, `\\.\C:\` or `\??\C:\`) on a local
 /// drive (fixed, removable, CD or RAM disk: `local_letter`) is opened. Anything else may reach
 /// another computer or a device when opened, however it is spelled (`\\server\share`, WebDAV,
@@ -350,7 +350,7 @@ pub(crate) fn not_local(p: &Path) -> bool {
 }
 
 /// Whether the scan leaves `path` unopened (`not_local`), except a file right in a startup
-/// folder (X15R2A-2): the startup folders and their files are the user's own setup, read where
+/// folder: the startup folders and their files are the user's own setup, read where
 /// they are (Windows reads them at every sign-in), also when the folder is redirected to a share.
 fn left_unopened(pc: &SystemPc, path: &Path) -> bool {
     use std::path::Component;
@@ -387,7 +387,7 @@ fn file_now(p: &Path) -> FileFacts {
 
 /// Why a file's bytes cannot be read while its attributes can: access denied (an ACL with
 /// execute but no read), a sharing violation (another process holds it with share mode 0), a
-/// lock violation (a range of it locked). Its owner can arrange each of these (RB2-2).
+/// lock violation (a range of it locked). Its owner can arrange each of these.
 fn unreadable(e: &std::io::Error) -> bool {
     // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
     matches!(e.raw_os_error(), Some(5 | 32 | 33))
@@ -426,7 +426,7 @@ fn bytes_now(p: &Path, stop: &AtomicBool) -> Result<Option<super::pc::FileBytes>
     Ok(Some(FileBytes { key, content: digest(&mut &f, stop) }))
 }
 
-/// What `r` hands over (RB2-8, RB3-3): the SHA-256 of all of it, read in 64 KiB pieces; more than
+/// What `r` hands over: the SHA-256 of all of it, read in 64 KiB pieces; more than
 /// `MAX_CONTENT` (it grew during the read) is `OverCap`, never a part taken for the whole. A read
 /// that fails partway (a locked range, an ACL, a share gone) or is told to `stop` (its time is
 /// up) is `Unreadable`: the identity read through the same handle stands for it, and the
@@ -455,7 +455,7 @@ fn digest(r: &mut dyn std::io::Read, stop: &AtomicBool) -> super::pc::Content {
     }
 }
 
-/// A file, local or on a share (RB3-3, RB4-2): its identity first (`ident`: a handle for its
+/// A file, local or on a share: its identity first (`ident`: a handle for its
 /// attributes alone, which an oplock does not hold up), then its bytes (`bytes`), all within
 /// `limit`. Bytes not handed over in time (a share too slow, another program holding an oplock
 /// on the file) are `Content::Unreadable` (`pc::SLOW`: switched off only, never a lost switch or
@@ -483,11 +483,11 @@ pub(super) fn bytes_within(path: &Path, limit: Duration, ident: impl FnOnce() ->
     }
 }
 
-/// Who signed a file (`check`, `signer::check` for `SystemPc`), within `limit` (RB4-2): a check
+/// Who signed a file (`check`, `signer::check` for `SystemPc`), within `limit`: a check
 /// that does not answer in time (an oplock on the file, a share that hangs), or is not started
-/// (its step's wait is used up, too many are held up: RB5-3), is `Signer::Unknown` with its
+/// (its step's wait is used up, too many are held up), is `Signer::Unknown` with its
 /// reason, never a signer thread held for good. The window then refuses a service on it, and
-/// switches a task it could be Windows' own of off only (`switch::unchecked_task`, RB6-1).
+/// switches a task it could be Windows' own of off only (`switch::unchecked_task`).
 pub(super) fn sign_within(path: &Path, limit: Duration, check: impl FnOnce() -> (SignInfo, Option<FileKey>) + Send + 'static) -> (SignInfo, Option<FileKey>) {
     within("signature", path, limit, check).unwrap_or_else(|l| {
         let why = match l {
@@ -535,7 +535,7 @@ fn sys_dir(windows: bool) -> Option<PathBuf> {
     (n > 0 && n < buf.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
 }
 
-/// How a known folder is asked for (RB5-2): `KF_FLAG_DONT_VERIFY`, so Windows hands over its
+/// How a known folder is asked for: `KF_FLAG_DONT_VERIFY`, so Windows hands over its
 /// path without checking the folder is there, which has no time limit (a Startup folder
 /// redirected to a share that hangs, which the user can set in HKCU). The folder's one touch is
 /// then the bounded listing (`list_dir`), and a change's the bounded file read.
@@ -650,11 +650,11 @@ fn common_startup() -> Option<PathBuf> {
     Some(machine_folder(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders", "Common Startup", &known, default))
 }
 
-/// How this account's tasks run (RB3-2), from a token's elevation type and, for Default, its
+/// How this account's tasks run, from a token's elevation type and, for Default, its
 /// integrity level's RID: Full (the helper) or Limited (the app under UAC) is an administrator
 /// under UAC; Default is no split token, so the integrity level tells: medium (0x2000, medium
 /// plus 0x2100) a standard account, high (0x3000) or system (0x4000) one that always runs
-/// elevated. Anything else: unknown (RB4-6 pins the table).
+/// elevated. Anything else: unknown (a test pins the table).
 pub(super) fn elevation_of(kind: i32, rid: Option<u32>) -> super::pc::Elevation {
     use super::pc::Elevation;
     use windows_sys::Win32::Security::{TokenElevationTypeDefault, TokenElevationTypeFull, TokenElevationTypeLimited};
@@ -668,7 +668,7 @@ pub(super) fn elevation_of(kind: i32, rid: Option<u32>) -> super::pc::Elevation 
     }
 }
 
-/// How this account's tasks run (RB3-2), from this process's token (`elevation_of`); a token
+/// How this account's tasks run, from this process's token (`elevation_of`); a token
 /// that cannot be read: unknown.
 fn elevation(tok: windows_sys::Win32::Foundation::HANDLE) -> super::pc::Elevation {
     use super::pc::Elevation;
@@ -869,7 +869,7 @@ impl Pc for SystemPc {
     }
 
     fn exists(&self, path: &Path) -> bool {
-        // Not asked of another computer (X15PRV-1): as a share that does not answer.
+        // Not asked of another computer: as a share that does not answer.
         if left_unopened(self, path) {
             return false;
         }

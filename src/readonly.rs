@@ -179,7 +179,7 @@ static STEPS: Mutex<Option<HashMap<PathBuf, Option<&'static str>>>> = Mutex::new
 /// then the walk from the drive down, nothing followed. What it hands back is the verbatim form
 /// it judged (`Checked::as_path()`), and that is what the PC inside opens: Windows normalises an
 /// ordinary path when it opens it (a folder name's trailing dot or space dropped), so the text as
-/// written may lead elsewhere than the path judged (BOOT-N-1). A name ending in a dot or a space,
+/// written may lead elsewhere than the path judged. A name ending in a dot or a space,
 /// or a `.` or `..` step, is refused outright (`odd_name`): no file Windows makes is named so.
 pub fn engine_gate(path: &Path) -> Result<PathBuf, &'static str> {
     if !path.is_absolute() {
@@ -275,7 +275,7 @@ pub fn profile_folders(pc: &dyn Pc) -> Vec<String> {
 }
 
 /// `profile_folders` for these `ProfileList` subkeys (the SIDs; the tests' scripted list): only a
-/// person's (`person_sid`, BOOT-N-3: a virtual service account's profile folder is named after
+/// person's (`person_sid`: a virtual service account's profile folder is named after
 /// the service, which masking it would hide), at most 1000.
 pub fn profile_folders_of(pc: &dyn Pc, sids: Vec<String>) -> Vec<String> {
     let name: Vec<u16> = "ProfileImagePath".encode_utf16().collect();

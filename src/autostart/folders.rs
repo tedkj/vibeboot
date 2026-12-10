@@ -14,7 +14,7 @@ fn ext(name: &str) -> String {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// What a startup file whose identity was not read in time runs through (RB7-7): its publisher
+/// What a startup file whose identity was not read in time runs through: its publisher
 /// in the list when its program is Microsoft's, flagged.
 pub const UNREAD_FILE: &str = "Microsoft's program, from a startup file not read in time";
 
@@ -112,14 +112,14 @@ pub fn entry(pc: &dyn Pc, loc: Location, folder: &Path, item: &DirItem, approved
             def::startup_file(pc, &path, None)
         }
     };
-    // Bound last (the one rule, RB3): bytes another process holds, an ACL with execute only, a
+    // Bound last (the one rule): bytes another process holds, an ACL with execute only, a
     // slow share or a shortcut that cannot be read keep its switch-off, and its row says why on
     // top of what it says already.
     match fresh {
-        // RB6-2: which file it is was not read because the folder's wait ran out (the file was
+        // Which file it is was not read because the folder's wait ran out (the file was
         // never asked to the end): off only all the same, never a lost switch. Its off is bound
         // when it is made (`switch::bind_now`), its on refused.
-        // RB7-4: a read cut short by the folder's wait counts as spent too (it was asked, but
+        // A read cut short by the folder's wait counts as spent too (it was asked, but
         // waited only what was left of the folder's wait, not its own limit). A shortcut's
         // identity is read once (with its bytes), so a cut-short read leaves it off only; any
         // other file's is read twice (alone, then with its bytes), and after a cut-short first
@@ -132,7 +132,7 @@ pub fn entry(pc: &dyn Pc, loc: Location, folder: &Path, item: &DirItem, approved
                 Some(n) => format!("{n}; {said}"),
                 None => said,
             });
-            // RB7-7: a publisher's words where the list shows it as one (`groups::launched`),
+            // A publisher's words where the list shows it as one (`groups::launched`),
             // the reason staying in the note and the switch's words.
             e.through.get_or_insert(UNREAD_FILE.into());
             e.off_only = Some(why);

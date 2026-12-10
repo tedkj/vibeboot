@@ -76,7 +76,7 @@ impl Services {
     /// `net::fetch_release_list`, and is the only place that names it.
     pub fn system(setup: Setup, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
-        // could replace it, and handed to every check (FED3, RVD7).
+        // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
             copy: Box::new(|t| crate::host::copy_text(t).is_ok()),
@@ -110,7 +110,7 @@ impl Services {
 /// How often the window looks whether a running check has its answer.
 const CHECK_POLL_MS: u64 = 50;
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -188,7 +188,7 @@ pub struct Item {
     pub req: Request,
     pub undo_of: Option<String>,
     /// The entry as the list read it (`Entry::reading`): its record keeps both of its bindings
-    /// for the Undo (RB4-1), and no Undo when it switches off only (RB3-5).
+    /// for the Undo, and no Undo when it switches off only.
     pub read: crate::autostart::def::Fresh,
 }
 
@@ -326,7 +326,7 @@ fn lock<X>(m: &Mutex<X>) -> std::sync::MutexGuard<'_, X> {
 }
 
 /// A change's refusal while the journal's lock stayed taken (VibeBoot-cli.exe writing it) or stuck
-/// for the whole wait: its record could not go to disk first, so it was not made (F17). The toast
+/// for the whole wait: its record could not go to disk first, so it was not made. The toast
 /// already says "was not made".
 pub const JOURNAL_BUSY: &str = "the journal was busy; try again";
 
@@ -433,7 +433,7 @@ impl Ctx {
         self.journal.change(Arc::new(move |j: &mut Journal| j.upsert(r.clone())));
     }
 
-    /// Pending records that must be in the journal before their changes are made (F17), in one
+    /// Pending records that must be in the journal before their changes are made, in one
     /// write. Err: the journal's lock stayed taken (or stuck) for the whole wait, or a file not
     /// VibeBoot's sits at its name: nothing was written, and the changes must not be made. A
     /// journal that cannot be written for another reason (a read-only stick) keeps them in memory,
@@ -467,7 +467,7 @@ impl Ctx {
         if it.undo_of.is_some() { switch::for_undo(o) } else { o }
     }
 
-    /// An item whose off is bound when it is made (`switch::UNBOUND`, RB6-2: a startup file the
+    /// An item whose off is bound when it is made (`switch::UNBOUND`: a startup file the
     /// scan could not tell apart) is bound now, to the entry as the change reads it; its record
     /// keeps why it switches off only (so no Undo). Any other item as it is. Err: refused before
     /// anything was written or journaled (there is nothing it is bound to).
@@ -492,7 +492,7 @@ impl Ctx {
         }
     }
 
-    /// The change itself: a Journal Undo through `switch::undo` (RB7-1), any other through
+    /// The change itself: a Journal Undo through `switch::undo`, any other through
     /// `switch::apply`.
     fn act(pc: &dyn Pc, it: &Item) -> Outcome {
         if it.undo_of.is_some() { switch::undo(pc, &it.req) } else { switch::apply(pc, &it.req) }
@@ -500,7 +500,7 @@ impl Ctx {
 
     /// A batch: the direct changes one by one, then each admin job in its own helper (one
     /// prompt each). A declined prompt stops the rest (they stay as they were). The late binds
-    /// of the whole batch (`Ctx::bound`) wait one step in all (RB7-2, a `sys::Step` entered for
+    /// of the whole batch (`Ctx::bound`) wait one step in all (a `sys::Step` entered for
     /// each): N startup files not read in time, on a folder that is slow by now, cost at most
     /// 25 s per kind of read before the first prompt (`sys::STEP_WAIT` and its grace), never N
     /// limits; those not bound in it are refused (`switch::LATE_BIND`), nothing written or
@@ -509,7 +509,7 @@ impl Ctx {
         let mut done = Vec::new();
         let mut errors = Vec::new();
         let mut declined = false;
-        // The journal's record could not go first once (F17: its lock busy or stuck, or a file not
+        // The journal's record could not go first once (its lock busy or stuck, or a file not
         // VibeBoot's at its name): the rest of the batch is not tried either (no second wait, no
         // prompt for a request that would not be sent).
         let busy: std::cell::Cell<Option<crate::store_lock::Blocked>> = std::cell::Cell::new(None);
@@ -586,7 +586,7 @@ impl Ctx {
                 }
             };
             let wrote = wrote.load(Ordering::SeqCst);
-            // What the helper did not answer is read and settled, in one step (RB6-3).
+            // What the helper did not answer is read and settled, in one step.
             crate::autostart::sys::step(|| {
                 for ((it, rec), out) in items.into_iter().zip(recs.iter_mut()).zip(outs) {
                     if !wrote {
@@ -620,7 +620,7 @@ impl App {
         let session = fresh_id((svc.now)());
         let app = Rc::new(App {
             ui: ui.as_weak(),
-            // VibeBoot-cli.exe may write the journal too: every write under its lock (F17).
+            // VibeBoot-cli.exe may write the journal too: every write under its lock.
             journal_store: Store::new(local.join("journal.json")).locked(),
             // VibeBoot-cli.exe's `list --mark-seen` may record a look too: under the same lock.
             seen_store: Store::new(local.join("seen.json")).locked(),
@@ -762,8 +762,8 @@ impl App {
     /// two seconds), then write what is unwritten. The state files are written by their workers.
     ///
     /// The last write runs on a thread of its own, waited for at most two seconds: a prefs file
-    /// on a share that stopped answering never holds the window's thread for good (VibePing
-    /// PING-8, review X15CON-4). A prefs thread still busy after its two seconds is not waited
+    /// on a share that stopped answering never holds the window's thread for good (as in VibePing).
+    /// A prefs thread still busy after its two seconds is not waited
     /// for: the prefs store is stopped (`Store::stop`, the prefs store only, never the journal's
     /// or seen.json's), so its writer writes nothing more, and the changes it had not written are
     /// lost, unsaid, as when the process ends. The same when the last writes are not done in
@@ -778,10 +778,10 @@ impl App {
         let (store, journal_store, seen_store) = (self.store.clone(), self.journal_store.clone(), self.seen_store.clone());
         let (tx, rx) = channel::<()>();
         // seen.json and the journal (what Undo needs) before prefs: a prefs file whose read hangs
-        // (Roaming on a share that stopped answering) must not keep them from being written
-        // (X15RFAMA-3). seen.json first, then the journal, each lock waited for briefly
-        // (`flush_at_exit`): a companion holding one must not eat the exit's two seconds
-        // (LOCK-N-4).
+        // (Roaming on a share that stopped answering) must not keep them from being written.
+        // seen.json first, then the journal, each lock waited for briefly
+        // (`flush_at_exit`): a companion holding one must not eat the exit's
+        // two seconds.
         std::thread::spawn(move || {
             seen_store.flush_at_exit();
             journal_store.flush_at_exit();
@@ -826,7 +826,7 @@ impl App {
         let installed = self.svc.setup.portable.is_none();
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {
@@ -969,10 +969,10 @@ impl App {
                 told.push(("seen.json could not be read: nothing is \"new\" this time, and the old file will be kept as seen.json.broken.".to_string(), ToastKind::Error));
             }
             // A pending change from a crash: checked against the live data and settled, all in
-            // one step (RB6-3: a journal of many records on files that do not answer costs the
+            // one step (a journal of many records on files that do not answer costs the
             // first scan at most 25 s per kind of read, `sys::STEP_WAIT` and its grace, never
             // one limit each; those not read stay pending).
-            // F17: a record whose writer still runs (VibeBoot-cli.exe in the middle of its change)
+            // A record whose writer still runs (VibeBoot-cli.exe in the middle of its change)
             // is not settled; the write settles a record only while the journal, read again under
             // its lock, still holds it pending with its writer gone (`settle_orphan`).
             let settled = crate::autostart::sys::step(|| {
@@ -1082,7 +1082,7 @@ impl App {
             }
             if full {
                 // A task this account's view did not have is one only Full scans read: the Full
-                // scans' reads say when it came (R-BOOT-6), never "first seen today" for one
+                // scans' reads say when it came, never "first seen today" for one
                 // that was there all along.
                 let quick: HashSet<String> = st.scan.entries.iter().filter(|e| e.location == Location::LogonTask).map(|e| e.key.clone()).collect();
                 for e in tp.part.entries.iter_mut().filter(|e| !e.anonymous()) {
@@ -1107,7 +1107,7 @@ impl App {
                 st.scan.failed.retain(|(l, _)| *l != Location::LogonTask);
                 st.hidden_tasks = Some(tp.total.saturating_sub(visible));
                 st.scan.full = true;
-                // The tasks only this read sees are recorded as seen too (BOOT-4).
+                // The tasks only this read sees are recorded as seen too.
                 st.scan.seen_recorded = false;
             }
             st.scan.tasks_total = tp.total;
@@ -1181,7 +1181,7 @@ impl App {
     }
 
     /// Check the signers of `todo` (key, path): four workers, results batched (one wake-up per
-    /// batch); tests: inline. The batch is one step (`sys::SIGN_STEP` of waiting in all, RB5-3):
+    /// batch); tests: inline. The batch is one step (`sys::SIGN_STEP` of waiting in all):
     /// held files cost the batch that much at most, and the rest are unknown with that reason.
     fn sign(&self, epoch: u64, todo: Vec<(String, PathBuf)>) {
         let step = crate::autostart::sys::Step::new(crate::autostart::sys::SIGN_STEP);
@@ -1489,7 +1489,7 @@ impl App {
                 None => "The first look at this PC: nothing to compare with yet".to_string(),
             };
             ui.set_last_look(s(ll));
-            // R-BOOT-3: on a first look the 30-day filter shows what changed, not what was added.
+            // On a first look the 30-day filter shows what changed, not what was added.
             let now = self.now();
             let n = st.scan.entries.iter().filter(|e| groups::recent(e, now)).count();
             let (label, tip, note) = groups::recent_words(st.loaded && st.baseline.last_look.is_none(), n);
@@ -1739,7 +1739,7 @@ impl App {
             Some((Route::Admin(job, mut req), name, Some(read), was_delayed)) => {
                 // A service this app set to Manual goes back to exactly what the journal recorded
                 // (delayed start included), not just "Automatic"; without the journal's record,
-                // to what the helper's note in the service's key says (FS8).
+                // to what the helper's note in the service's key says.
                 if let (Data::ServiceStart { start: 2, .. }, Some(back)) = (&req.new, self.st.borrow().journal.recorded_before(&self.st.borrow().guid, key, &req.old)) {
                     req.new = back;
                 } else if let (Data::ServiceStart { start: 2, .. }, Some(delayed)) = (&req.new, was_delayed) {
@@ -1889,7 +1889,7 @@ impl App {
                 (Status::Pending, _) => ("pending".to_string(), 1),
                 (Status::Failed(w) | Status::Refused(w), _) => (format!("not done: {}", text::clean_max(w, 60)), 2),
             };
-            // A done change with no Undo for a reason its status does not say (RB-5): said in the
+            // A done change with no Undo for a reason its status does not say: said in the
             // row's change line and its accessibility text.
             let can = undoable(&st.journal, &r.id);
             let no_undo = match (&r.status, undone, &can) {
@@ -1935,7 +1935,7 @@ impl App {
     }
 
     /// Up/Down/Home/End/PageUp/PageDown in the journal's list pick a change, as a click does
-    /// (X15A11Y-2: Undo of one change was the mouse's alone). The row picked, for the list to
+    /// (without them, Undo of one change was the mouse's alone). The row picked, for the list to
     /// bring into view; -1 for a key it does not use.
     pub fn journal_key(&self, t: &str) -> i32 {
         use slint::platform::Key;
@@ -1985,7 +1985,7 @@ impl App {
                 Location::RunUser | Location::StartupUser => direct.push(item),
                 Location::LogonTask if own_task => direct.push(item),
                 loc => {
-                    // A task's Undo is the helper's `task-undo` (RB7-1: `switch::undo`).
+                    // A task's Undo is the helper's `task-undo` (`switch::undo`).
                     if let Some(job) = Job::for_undo(loc) {
                         match admin.iter_mut().find(|(j, v)| *j == job && v.len() < crate::helper::MAX_ITEMS) {
                             Some((_, v)) => v.push(item),

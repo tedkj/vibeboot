@@ -37,7 +37,7 @@ pub fn route(e: &Entry, f: &Facts, on: bool, now: u64) -> Route {
     // its direction (`Fresh::bound`): never without it (a startup file not read in time: its
     // off is bound when it is made, `reading`).
     let Some(read) = reading(e) else { return Route::Not("what it runs could not be read, so VibeBoot leaves it alone".into()) };
-    // Part of it could not be read (a startup file's bytes): switched off, never on (RB2-2).
+    // Part of it could not be read (a startup file's bytes): switched off, never on.
     if let Some(why) = &e.off_only
         && on
     {
@@ -75,7 +75,7 @@ pub fn route(e: &Entry, f: &Facts, on: bool, now: u64) -> Route {
 /// `switch::windows_service` and `switch::windows_task`): a service signed by Microsoft that
 /// runs nothing of anyone else's, or on Windows' own list with its file missing; a task whose one
 /// program is signed by Microsoft and runs nothing of anyone else's. A task whose signer could not
-/// be checked is never locked: it switches off only (`unchecked`, RB6-1).
+/// be checked is never locked: it switches off only (`unchecked`).
 pub fn windows_own(e: &Entry, f: &Facts) -> Option<&'static str> {
     let sig = f.sign.as_ref().map(|s| &s.signer);
     match (e.location, &e.ident) {
@@ -85,7 +85,7 @@ pub fn windows_own(e: &Entry, f: &Facts) -> Option<&'static str> {
     }
 }
 
-/// Why a task switches off only for want of its signer (`switch::unchecked_task`, RB6-1), as
+/// Why a task switches off only for want of its signer (`switch::unchecked_task`), as
 /// `switch::apply` judges it.
 pub fn unchecked(e: &Entry, f: &Facts) -> Option<&'static str> {
     match (e.location, &e.ident) {
@@ -104,7 +104,7 @@ fn task_signer<'a>(e: &Entry, f: &'a Facts) -> Option<&'a Signer> {
 }
 
 /// The entry's reading a change is bound to (`Entry::reading`). A startup file whose identity
-/// was not read because its step's wait ran out (RB6-2: off only, no definition) reads as
+/// was not read because its step's wait ran out (off only, no definition) reads as
 /// `switch::UNBOUND`: its off is bound when it is made (`switch::bind_now`), never its on.
 pub fn reading(e: &Entry) -> Option<Fresh> {
     e.reading().or_else(|| {
@@ -121,7 +121,7 @@ pub struct Queued {
     pub job: Job,
     pub req: Request,
     /// The entry as the list read it (`Entry::reading`): its record keeps both of its bindings
-    /// for the Undo (RB4-1), and no Undo when it switches off only (RB3-5).
+    /// for the Undo, and no Undo when it switches off only.
     pub read: crate::autostart::def::Fresh,
 }
 

@@ -29,7 +29,7 @@ impl Part {
     }
 }
 
-/// Every Run-style key, each one step (`sys::step`, RB5-1: its file reads wait at most 25 s in
+/// Every Run-style key, each one step (`sys::step`: its file reads wait at most 25 s in
 /// all per kind, `sys::STEP_WAIT` and its grace, however many values point at held or
 /// unreachable files).
 pub fn registry(pc: &dyn Pc) -> Part {
@@ -40,7 +40,7 @@ pub fn registry(pc: &dyn Pc) -> Part {
     p
 }
 
-/// Both startup folders, each one step (`sys::step`, RB5-1).
+/// Both startup folders, each one step (`sys::step`).
 pub fn startup_folders(pc: &dyn Pc) -> Part {
     let mut p = Part::default();
     for loc in [Location::StartupUser, Location::StartupCommon] {
@@ -99,7 +99,7 @@ pub fn task_entry(pc: &dyn Pc, t: &TaskRaw) -> Option<Entry> {
 
 /// `task_entry`, with its definition as read in the same pass (Err: why it could not be): the
 /// Windows-own lock is judged on this snapshot, its COM handlers resolved once for what it
-/// shows, signs and fingerprints (RB2-3).
+/// shows, signs and fingerprints.
 pub fn task_snapshot(pc: &dyn Pc, t: &TaskRaw) -> Option<(Entry, Result<super::def::Fresh, String>)> {
     let ident = Ident::Task { path: t.path.clone() };
     let mut e = Entry {
@@ -151,7 +151,7 @@ pub fn task_snapshot(pc: &dyn Pc, t: &TaskRaw) -> Option<(Entry, Result<super::d
         Ok((d, c)) => (Ok(d), c.into_iter()),
         Err(why) => (Err(why), Vec::new().into_iter()),
     };
-    // Cleaned and capped when built, as the author is (IN-VibeBoot-6): the trigger's account
+    // Cleaned and capped when built, as the author is: the trigger's account
     // and the run level are the task's own text.
     facts.when = text::clean(&def.when());
     facts.author = def.author.as_deref().map(text::clean);
@@ -228,7 +228,7 @@ pub fn task_snapshot(pc: &dyn Pc, t: &TaskRaw) -> Option<(Entry, Result<super::d
             e.dates.push(DateFact { kind: DateKind::TaskFile, at });
         }
     }
-    // Bound last, so the row's reasons are added to what it says already (the one rule, RB3).
+    // Bound last, so the row's reasons are added to what it says already (the one rule).
     // What its command could not establish is a gap of the snapshot too, so the change's own
     // check (`switch::apply`, on this snapshot) refuses a switch-on as the list does.
     let fingerprint = fingerprint.map(|f| run::with_unknown(f, unknown));
@@ -240,7 +240,7 @@ pub fn task_snapshot(pc: &dyn Pc, t: &TaskRaw) -> Option<(Entry, Result<super::d
 }
 
 /// The logon and boot tasks among `list` (this account's view, or the helper's full read), one
-/// step (`sys::step`, RB5-1).
+/// step (`sys::step`).
 pub fn tasks(pc: &dyn Pc, list: Result<(Vec<TaskRaw>, Vec<String>), String>) -> TaskPart {
     super::sys::step(|| tasks_now(pc, list))
 }
@@ -294,14 +294,14 @@ pub fn unread_task(n: usize, why: &str) -> Entry {
     }
 }
 
-/// What a Windows-named service whose settings could not be read all runs through (RB5-4,
-/// RB6-5): its publisher in the list, flagged.
+/// What a Windows-named service whose settings could not be read all runs through:
+/// its publisher in the list, flagged.
 pub const UNREAD_HOSTED: &str = "Microsoft's program, with what it loads not read";
 
 /// One service or driver as an entry, when it starts with Windows: drivers with start boot,
 /// system or automatic; services automatic (delayed included), and services this app switched
 /// to Manual, so they can be switched back on: by its helper's note in the service's own key
-/// (FS8: machine-wide, whatever became of the journal), or by the journal (`switched_off`: one
+/// (machine-wide, whatever became of the journal), or by the journal (`switched_off`: one
 /// switched before the notes, or a note that could not be read).
 pub fn service_entry(pc: &dyn Pc, s: &Service, switched_off: &dyn Fn(&str) -> bool) -> Option<Entry> {
     let driver = s.driver();
@@ -347,14 +347,14 @@ pub fn service_entry(pc: &dyn Pc, s: &Service, switched_off: &dyn Fn(&str) -> bo
     if !driver {
         let fresh = super::def::service(pc, s, services::hosted(&t));
         match &fresh.off_only {
-            // RB4-3, RB5-4: Windows' own service by its name, part of whose settings this account
+            // Windows' own service by its name, part of whose settings this account
             // cannot read (`nsi`'s Parameters key grants read to SYSTEM, Administrators and the
             // service alone). No switch here: offered as off only, the helper (which reads it
             // whole) would refuse it as Windows' own when it is. But not folded with Microsoft's
             // either: some of these keys are writable by others than administrators (Network
             // Configuration Operators, other services' accounts), so what it hides may be theirs.
             // Its own row, unknown, never locked or folded as Windows' own (`through`). The
-            // reason is the switch's words; `through` reads as a publisher (RB6-5: the list's
+            // reason is the switch's words; `through` reads as a publisher (the list's
             // publisher column and the detail's flag show it), never the reason in its place.
             Some(why) if services::windows_own(&s.name) => {
                 e.switch = Switch::Unknown(format!("Windows' own service by its name, but {why}, so VibeBoot cannot tell what it runs: left alone"));
@@ -374,7 +374,7 @@ pub fn service_entry(pc: &dyn Pc, s: &Service, switched_off: &dyn Fn(&str) -> bo
     Some(e)
 }
 
-/// Services and drivers that start with Windows, one step (`sys::step`, RB5-1).
+/// Services and drivers that start with Windows, one step (`sys::step`).
 pub fn services(pc: &dyn Pc, switched_off: &dyn Fn(&str) -> bool) -> Part {
     super::sys::step(|| services_now(pc, switched_off))
 }

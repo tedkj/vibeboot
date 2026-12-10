@@ -5,7 +5,7 @@
 //! under the same name between the list and the change is another entry, and the change is
 //! refused ("changed since the scan: scan again").
 //!
-//! **The one rule (RB3):** when VibeBoot cannot fully establish what an entry will run, the entry
+//! **The one rule:** when VibeBoot cannot fully establish what an entry will run, the entry
 //! is switched off only, its row says why, and switching it on (an Undo that would switch it on
 //! included) is refused, in the app and in the helper alike (`Fresh::off_only`, enforced by
 //! `changes::route`, `switch::apply` and `journal::Journal::can_undo`). Switching off never runs
@@ -15,7 +15,7 @@
 //! part of what it runs that cannot be established (`Enc::gap`: a file's bytes, a shortcut, a
 //! COM class, a service's DLL) leaves only the first. An entry that cannot be told at all (its
 //! value, identity, XML or service settings unreadable) has no switch. A switch-off is bound to
-//! the first digest alone, a switch-on to the second (`Fresh::bound`, RB4-1): what an entry runs
+//! the first digest alone, a switch-on to the second (`Fresh::bound`): what an entry runs
 //! can never refuse its switch-off.
 //!
 //! The definition is kept as a SHA-256 of a tagged encoding (`Def`), so a request to the helper
@@ -28,8 +28,8 @@ use std::path::Path;
 
 /// The version of the encoding this build fingerprints with, kept with each journal record
 /// (`journal::Record::def_v`). Bumped whenever the encoding of any kind but a Run value changes:
-/// a record of another version cannot be compared with a fresh read (RB2-6). 2: a task's COM
-/// handler is its whole `TreatAs` chain, read where its account's COM reads (RB3-1, RB3-2).
+/// a record of another version cannot be compared with a fresh read. 2: a task's COM
+/// handler is its whole `TreatAs` chain, read where its account's COM reads.
 pub const VERSION: u8 = 2;
 
 /// The version that last changed `loc`'s encoding of a whole entry: a Run value's never did, a
@@ -43,15 +43,15 @@ fn since(loc: Location) -> u8 {
 }
 
 /// Whether a record's definition of version `v` at `loc` can be compared with this build's: made
-/// with this kind's encoding as this build reads it (RB2-6).
+/// with this kind's encoding as this build reads it.
 pub fn comparable(loc: Location, v: u8) -> bool {
     (since(loc)..=VERSION).contains(&v)
 }
 
-/// A definition as read now (the one rule, RB3). `def` is what a switch-on is bound to: all of
+/// A definition as read now (the one rule). `def` is what a switch-on is bound to: all of
 /// what the entry runs; or, when part of that could not be established (`off_only`, and why),
 /// only which entry it is (`core`), and then it switches off only. A switch-off is bound to
-/// `core`, always (`bound`, RB4-1): turning an entry off is harmless whatever it runs; turning
+/// `core`, always (`bound`): turning an entry off is harmless whatever it runs; turning
 /// one on stays bound to all of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fresh {
@@ -66,8 +66,8 @@ impl Fresh {
         Fresh { def, core: def, off_only: None }
     }
 
-    /// What a change that switches the entry `on` (or off) is bound to, the one binding rule
-    /// (RB4-1): a switch-off to which entry it is (`core`) alone, never to what it runs, so that
+    /// What a change that switches the entry `on` (or off) is bound to, the one binding rule:
+    /// a switch-off to which entry it is (`core`) alone, never to what it runs, so that
     /// whoever controls what it runs (a hijacker cycling its DLL, a share near its time limit)
     /// cannot refuse it; a switch-on to all of what it runs (`def`).
     pub fn bound(&self, on: bool) -> Def {
@@ -127,7 +127,7 @@ impl<'de> serde::Deserialize<'de> for Def {
 /// A tagged encoding fed to SHA-256: every field with its length, so no two encodings meet. It
 /// keeps two digests: of every field (all of what the entry runs) and of the fields before
 /// `payload` (which entry it is), the second tagged "core" so it never meets the first. What of
-/// the payload cannot be established is a `gap` (the one rule, RB3): `done` then hands over the
+/// the payload cannot be established is a `gap` (the one rule): `done` then hands over the
 /// core as the definition, with the reasons as `Fresh::off_only`.
 struct Enc {
     full: Sha256,
@@ -193,7 +193,7 @@ pub fn is_lnk(name: &[u16]) -> bool {
 /// same handle; over `pc::MAX_CONTENT`, its identity, size and last write stand for it, tagged),
 /// and for a shortcut its program and arguments as read. Bytes that could not be read (held, an
 /// execute-only ACL, a share too slow, a read that failed partway) or a shortcut that could not
-/// be read are a `gap`: switched off only (RB2-2, RB3-3).
+/// be read are a `gap`: switched off only.
 pub fn file(key: Option<FileKey>, content: &Content, lnk: Option<&Result<Lnk, String>>) -> Result<Fresh, String> {
     let k = key.filter(FileKey::usable).ok_or("the startup file's identity could not be read")?;
     let mut e = Enc::new("file");
@@ -245,7 +245,7 @@ pub fn task(pc: &dyn Pc, xml: &str) -> Result<Fresh, String> {
 
 /// A task's definition and its COM handlers as resolved in the same read (`Com`, one per
 /// ComHandler action; Err: why what it runs could not be established): the list shows, signs and
-/// locks what it fingerprints (RB2-3).
+/// locks what it fingerprints.
 pub fn task_read(pc: &dyn Pc, xml: &str) -> Result<(Fresh, Vec<Result<Com, String>>), String> {
     use quick_xml::events::Event;
     if xml.len() > taskxml::MAX_XML {
@@ -340,7 +340,7 @@ const MACHINE_CLASSES: &str = r"SOFTWARE\Classes\CLSID";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassKeys {
     /// The per-user classes COM reads first; None when the task runs elevated (an elevated
-    /// process's COM ignores per-user classes: RB3-2) and COM reads the machine's alone.
+    /// process's COM ignores per-user classes) and COM reads the machine's alone.
     pub own: Option<(Hive, String)>,
     /// Whether the task runs elevated could not be told, and why: what it runs is established
     /// only when the per-user classes change nothing of it (else it switches off only).
@@ -370,13 +370,13 @@ fn service_account(user: &str) -> Option<&'static str> {
 
 /// A SID string (`S-1-` and digits and dashes only: it becomes a key name, never a path).
 /// Bytes, never a `str` slice: an account name with a multi-byte character at byte 4 is no SID,
-/// never a panic (IN-VibeBoot-3).
+/// never a panic.
 fn sid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() <= 184 && b.len() > 4 && b[..4].eq_ignore_ascii_case(b"S-1-") && b[4..].iter().all(|&b| b.is_ascii_digit() || b == b'-')
 }
 
-/// Where COM looks a task's classes up (RB2-4, RB3-2). An elevated process's COM ignores
+/// Where COM looks a task's classes up. An elevated process's COM ignores
 /// per-user classes (measured: at High IL an HKCU-only class is REGDB_E_CLASSNOTREG, the same
 /// class activates at Medium IL), so a task that runs elevated is looked up in the machine's
 /// classes alone, and one that does not in its account's first.
@@ -392,7 +392,7 @@ fn sid(s: &str) -> bool {
 ///   refuses the change rather than make it.
 /// - Another account by SID: its classes hive, when it is loaded and can be read; whether it
 ///   runs elevated is known only for least privilege under UAC (not the built-in
-///   Administrator's: RB4-5), else `maybe`.
+///   Administrator's), else `maybe`.
 /// - Err (what it runs cannot be established: switched off only): another account by name, or
 ///   one whose hive is not loaded or cannot be read.
 pub fn class_keys(pc: &dyn Pc, user: Option<&str>, run_level: Option<&str>, me: &Account) -> Result<ClassKeys, String> {
@@ -416,7 +416,7 @@ pub fn class_keys(pc: &dyn Pc, user: Option<&str>, run_level: Option<&str>, me: 
             }
             // Least privilege under UAC runs unelevated, except for the built-in Administrator
             // (RID 500), whom UAC filters only when its Admin Approval Mode is on (off by
-            // default): its least privilege is elevated or not as that setting says (RB4-5).
+            // default): its least privilege is elevated or not as that setting says.
             let elevated = if !highest && me.elevation == Elevation::Split && !u.ends_with("-500") { Ok(false) } else { Err(format!("it runs as {who}, elevated or not as that account is")) };
             (elevated, (Hive::Users, format!(r"{root}\CLSID")))
         }
@@ -439,7 +439,7 @@ pub fn class_keys(pc: &dyn Pc, user: Option<&str>, run_level: Option<&str>, me: 
 }
 
 /// What COM loads for a task's ComHandler action, resolved once for the list, the signer check,
-/// the Windows-own lock and the fingerprint (RB2-3, `com_handler`).
+/// the Windows-own lock and the fingerprint (`com_handler`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Com {
     /// The task's class.
@@ -466,12 +466,12 @@ impl Com {
     }
 }
 
-/// The most `TreatAs` hand-offs followed (RB3-1); COM's own limit is not documented, and a
+/// The most `TreatAs` hand-offs followed; COM's own limit is not documented, and a
 /// longer chain is never what a vendor registers.
 pub const MAX_TREAT_AS: usize = 8;
 
 /// One value under a class's key in each place COM reads it (`keys`: the account's classes when
-/// COM reads them, then the machine's), each fed to `e` tagged by whether it is there (RB3-6):
+/// COM reads them, then the machine's), each fed to `e` tagged by whether it is there:
 /// the first non-empty text, and whether it is the account's.
 fn class_value(pc: &dyn Pc, keys: &ClassKeys, class: &str, sub: &str, value: &str, e: &mut Enc) -> Result<Option<(bool, String)>, String> {
     let n: Vec<u16> = value.encode_utf16().collect();
@@ -498,7 +498,7 @@ fn class_value(pc: &dyn Pc, keys: &ClassKeys, class: &str, sub: &str, value: &st
     Ok(first)
 }
 
-/// What COM loads for a ComHandler of class `clsid`, every value read fed to `e` (RB2-3, RB3-1).
+/// What COM loads for a ComHandler of class `clsid`, every value read fed to `e`.
 /// COM follows `TreatAs` from class to class until one has none (measured: A to B to C activates
 /// C, even when B has an `InprocServer32` of its own), so each class's `TreatAs` is read and only
 /// the last class's `InprocServer32` is what loads, with its `LocalServer32`, its .NET values and
@@ -638,7 +638,7 @@ pub fn read(pc: &dyn Pc, loc: Location, ident: &Ident) -> Result<Option<Fresh>, 
     }
 }
 
-/// An entry of any kind takes its definition as the scan read it (the one rule, RB3). Read
+/// An entry of any kind takes its definition as the scan read it (the one rule). Read
 /// whole, it switches both ways. With part of what it runs not established (`Fresh::off_only`),
 /// it switches off only (`Entry::off_only`), its row says why (added to its note, never in place
 /// of it), and it is never Windows' own or folded as Microsoft's (`through`: its signer says

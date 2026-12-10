@@ -1,4 +1,4 @@
-//! VibeBoot-cli.exe's machine-wide changes, from a shell the person ALREADY elevated (LOOSEN Q5,
+//! VibeBoot-cli.exe's machine-wide changes, from a shell the person ALREADY elevated (by
 //! the owner's direction of 2026-11-25: what the window does through its admin helper, the
 //! command line does in that shell's own process). Nothing here raises rights, starts a program or
 //! reaches the helper's pipe: the token is admin already or this is never called (the writer asks
@@ -13,7 +13,7 @@
 //! it back on through `records::undo_on` (the Windows-own lock lifted only by such a record, never
 //! by the journal's word). The PC it acts on is the writer's `direct::Direct` with exactly the
 //! batch's names let through, so a bug upstream still cannot write anything the plan did not name.
-//! The journal records are written by the writer around this, as for every change (F17).
+//! The journal records are written by the writer around this, as for every change.
 
 use crate::autostart::pc::Pc;
 use crate::autostart::switch::{Outcome, Request};
@@ -58,14 +58,14 @@ pub fn plan_sha(bytes: &[u8]) -> String {
     h.finish().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// BOOTP-N-1: an elevated `plan` with any machine-wide row binds its file in the helper's
+/// An elevated `plan` with any machine-wide row binds its file in the helper's
 /// admin-only store (`records::bind_plan`: the plan's id, the SHA-256 of these exact bytes, the
 /// time), so no program of the account can write a plan an elevated `apply` would take.
 pub fn bind_plan(kept: &Kept, plan: &str, bytes: &[u8], now: i64) -> Result<(), String> {
     crate::records::bind_plan(&**kept, plan, &plan_sha(bytes), now)
 }
 
-/// BOOTP-N-1: an elevated `apply` of a plan with any machine-wide row takes (consumes) that
+/// An elevated `apply` of a plan with any machine-wide row takes (consumes) that
 /// binding, matched to the bytes it read; Err: the plan is not the one an elevated `plan` saved.
 pub fn take_plan(kept: &Kept, plan: &str, bytes: &[u8], now: i64) -> Result<(), String> {
     crate::records::take_plan(&**kept, plan, &plan_sha(bytes), now)
@@ -78,7 +78,7 @@ pub fn check_plan(kept: &Kept, plan: &str, bytes: &[u8], now: i64) -> Result<(),
     crate::records::check_plan(&**kept, plan, &plan_sha(bytes), now).map(|_| ())
 }
 
-/// BOOTP-N-2: the admin-side evidence an elevated undo of a machine-wide record needs (the journal
+/// The admin-side evidence an elevated undo of a machine-wide record needs (the journal
 /// is in a folder any program of the account can write: its word alone never changes anything
 /// machine-wide). Only an undo that switches something back ON has any: an all-users startup
 /// entry or a task, the helper's own kept record of switching that very entry off (same entry,

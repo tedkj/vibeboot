@@ -1,15 +1,15 @@
 //! State files (prefs.json, seen.json, journal.json): small JSON files kept by the family's
 //! prefs rules (VIBEWARE.md). Missing or garbled means defaults, but a garbled file is never
 //! written over: the first save keeps it aside as `<name>.broken` (replacing an older copy;
-//! VibeBackup BA-3), and the window says so (a file that turns garbled while the window is open
+//! as in VibeBackup), and the window says so (a file that turns garbled while the window is open
 //! too: `take_garbled`). A file that is there but cannot be read right now is never overwritten
 //! ("start blind": the changes wait in memory and the file is read again before every save). The
 //! window's changes are kept as changes, not as a merged value: every write reads the file afresh
 //! and puts the unwritten changes onto what it read, so another instance's changes stay, even
-//! when this window started on defaults because the file could not be read then (R2-TRACE-1,
-//! R2-SCAN-1). Writes happen off the UI thread, whole or not at all.
+//! when this window started on defaults because the file could not be read then.
+//! Writes happen off the UI thread, whole or not at all.
 //!
-//! A `locked` store (journal.json: the window and VibeBoot-cli.exe may both write it, F17) takes
+//! A `locked` store (journal.json: the window and VibeBoot-cli.exe may both write it) takes
 //! the journal's lock across processes (`crate::store_lock`) around every read-change-write, so
 //! a companion's write and this window's never interleave and a change chosen from the file (an
 //! id) is chosen from the file as it is then. Lock held by another for the whole wait: nothing is
@@ -107,7 +107,7 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
 /// neither a second instance writing at the same moment nor a file of the user's that happens to
 /// have its name is ever written into or removed: a name already taken moves on to the next.
 /// It is on the disk (`sync_all`, FlushFileBuffers) before it takes the name, so a power cut
-/// right after cannot leave the name on zeros (FS10), and it is removed on every error. std's
+/// right after cannot leave the name on zeros, and it is removed on every error. std's
 /// rename replaces with POSIX semantics on NTFS: a reader holding the file open (another
 /// instance, a scanner) does not block it, where MoveFileExW is refused. The new file takes the
 /// folder's attributes and ACL, as before.
@@ -154,7 +154,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         }
     }
 
-    /// A file another process writes too (journal.json, F17): every write of this store takes the
+    /// A file another process writes too (journal.json): every write of this store takes the
     /// journal's lock across processes first (`store_lock::for_window`).
     pub fn locked(self) -> Store<T> {
         Store { locked: true, ..self }
@@ -197,7 +197,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     }
 
     /// Whether the file is there but cannot be read right now, with `read_now`'s retry (a
-    /// companion's rename is not "cannot be read", LOCK-N-5).
+    /// companion's rename is not "cannot be read").
     pub fn unreadable_now(&self) -> bool {
         matches!(self.read_now(), Err(e) if e.kind() != std::io::ErrorKind::NotFound)
     }
@@ -228,7 +228,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     }
 
     /// One change that must be in the file before the caller acts on what it records (a journal
-    /// record "pending", F17): written now with whatever else waits. Err(Blocked): the journal's
+    /// record "pending"): written now with whatever else waits. Err(Blocked): the journal's
     /// lock stayed taken (or stuck) for the whole wait, or a file not the app's sits at its name:
     /// the change is taken back out (it never lands later) and nothing was written. Otherwise as
     /// `change`: Ok(true) when every change is in the file now, Ok(false) when they wait in memory
@@ -276,7 +276,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
 
     /// `flush` at exit: a `locked` store waits for the journal's lock at most
     /// `store_lock::EXIT_WAIT`, so the exit's two seconds still hold the other state files'
-    /// writes (LOCK-N-4).
+    /// writes.
     pub fn flush_at_exit(&self) {
         let _w = lock(&self.write);
         if self.stopped() {
