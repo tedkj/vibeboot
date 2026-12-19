@@ -1834,7 +1834,16 @@ impl App {
         if direct.is_empty() && admin.is_empty() {
             return;
         }
-        let words = if admin.is_empty() { words.to_string() } else { format!("{words} Windows asks for administrator rights ({} prompt{})", admin.len(), if admin.len() == 1 { "" } else { "s" }) };
+        let n = admin.len();
+        let words = if admin.is_empty() {
+            words.to_string()
+        } else if admin.iter().any(|(j, _)| *j == Job::TaskUndo) {
+            // Whose a task is, and so whether its Undo needs the helper, is read on the worker
+            // (`task_undos_routed`): no prompt is sure yet.
+            format!("{words} Windows may ask for administrator rights{}", if n > 1 { format!(" (up to {n} prompts)") } else { String::new() })
+        } else {
+            format!("{words} Windows asks for administrator rights ({n} prompt{})", if n == 1 { "" } else { "s" })
+        };
         self.st.borrow_mut().busy_keys = direct.iter().chain(admin.iter().flat_map(|(_, v)| v.iter())).map(|i| i.key.clone()).collect();
         self.set_busy(true, &words);
         self.rebuild();
