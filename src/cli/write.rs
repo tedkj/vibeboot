@@ -379,7 +379,7 @@ fn undo_basis(e: &Entry, j: Option<&Journal>, guid: &str, shared: bool) -> Resul
 /// Whether a task is this account's own BY ITS SID (the companion's route; the engine's
 /// `scan::own_task` also takes a bare account name): its definition's principal is exactly this
 /// account's SID and it does not run with the highest privileges.
-fn own_by_sid(pc: &dyn Pc, ident: &Ident, sid: &str) -> bool {
+pub fn own_by_sid(pc: &dyn Pc, ident: &Ident, sid: &str) -> bool {
     let Ident::Task { path } = ident else { return false };
     let Ok(Some(t)) = pc.task(path) else { return false };
     let Ok(d) = crate::autostart::taskxml::parse(&t.xml) else { return false };

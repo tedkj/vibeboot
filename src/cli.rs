@@ -1313,8 +1313,10 @@ fn publisher(f: &Facts, mk: &Masker) -> String {
 }
 
 /// An entry's switch as codes: its state, where switching it goes (the window's `changes::route`),
-/// and why there is none.
-fn switch_json(e: &Entry, f: &Facts, now_ft: u64) -> J {
+/// and why there is none. The route is the one plan takes: a task is this user's own, direct,
+/// only by its principal's SID (`own_task` says so); one the window calls this user's by a bare
+/// account name is needs_admin here, as plan answers for it.
+fn switch_json(e: &Entry, f: &Facts, now_ft: u64, own_task: &dyn Fn(&Entry) -> bool) -> J {
     let state = match &e.switch {
         Switch::On => "on",
         Switch::Off { .. } => "off",
@@ -1323,6 +1325,7 @@ fn switch_json(e: &Entry, f: &Facts, now_ft: u64) -> J {
     };
     let on = e.switch.on() != Some(true);
     let (route, why): (&str, Option<&str>) = match changes::route(e, f, on, now_ft) {
+        Route::Direct(_) if e.location == Location::LogonTask && !own_task(e) => ("needs_admin", None),
         Route::Direct(_) => ("direct", None),
         Route::Admin(..) => ("needs_admin", None),
         Route::Not(_) => ("none", Some(no_route_why(e, f, on))),
@@ -1350,7 +1353,7 @@ fn no_route_why(e: &Entry, f: &Facts, on: bool) -> &'static str {
 }
 
 /// One entry as `list` shows it, everything from outside masked and capped here.
-fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk: &Masker, svc: &Services, now_ft: u64) -> J {
+fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk: &Masker, svc: &Services, now_ft: u64, own_task: &dyn Fn(&Entry) -> bool) -> J {
     let (key, key_masked, key_escaped) = mk.key(&e.key);
     let (command, command_cut) = mk.command(&e.raw);
     let expanded = if e.expanded == e.raw || e.expanded.trim().is_empty() { None } else { Some(mk.command(&e.expanded).0) };
@@ -1411,7 +1414,7 @@ fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk
         "publisher" => publisher(f, mk),
         "flags" => obj! { "script" => e.script, "hidden" => e.hidden, "inline" => f.inline, "through" => e.through.is_some() },
         "through" => through,
-        "switch" => switch_json(e, f, now_ft),
+        "switch" => switch_json(e, f, now_ft, own_task),
         "added" => added,
         "dates" => J::Arr(ds),
         "new" => new,
@@ -1522,7 +1525,7 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
         if a.group.is_some_and(|g| Group::of(e.location) != g) || (a.new && news[i] != Some(true)) || (a.recent && !groups::recent(e, now)) {
             continue;
         }
-        let row = entry_json(e, f, news[i], write::index_of(&order, &e.key), &mk, svc, now_ft);
+        let row = entry_json(e, f, news[i], write::index_of(&order, &e.key), &mk, svc, now_ft, &|e| write::own_by_sid(&*pc, &e.ident, &account.sid));
         if let Some(n) = &needle {
             let shows = ["name", "publisher", "place", "key", "command", "expanded"].iter().any(|k| row.get(k).and_then(J::as_str).is_some_and(|v| v.to_lowercase().contains(n.as_str())));
             if !shows {
