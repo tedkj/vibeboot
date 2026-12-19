@@ -500,6 +500,38 @@ impl Ctx {
         if it.undo_of.is_some() { switch::undo(pc, &it.req) } else { switch::apply(pc, &it.req) }
     }
 
+    /// A task's Undo comes for the helper whenever the list did not show the task as this user's
+    /// own: also while the list is empty (a scan is running) or after the task went away. So the
+    /// task itself is asked, here on the worker: this user's own (`scan::own_task`, the list's
+    /// rule) is undone directly, with no prompt for administrator rights, and one that is gone
+    /// is said so, nothing written, journaled or asked. Any other stays the helper's.
+    fn task_undos_routed(&self, mut direct: Vec<Item>, admin: Vec<(Job, Vec<Item>)>, done: &mut Vec<Done>) -> (Vec<Item>, Vec<(Job, Vec<Item>)>) {
+        let mut left: Vec<(Job, Vec<Item>)> = Vec::new();
+        for (job, items) in admin {
+            if job != Job::TaskUndo {
+                left.push((job, items));
+                continue;
+            }
+            let me = self.pc.account();
+            let mut theirs = Vec::new();
+            for it in items {
+                let task = match &it.req.ident {
+                    crate::autostart::Ident::Task { path } => self.pc.task(path),
+                    _ => Err(String::new()),
+                };
+                match task {
+                    Ok(None) => done.push(Done { status: Some(Status::Refused(switch::UNDO_GONE.into())), item: it, live: None }),
+                    Ok(Some(t)) if crate::autostart::taskxml::parse(&t.xml).is_ok_and(|d| scan::own_task(&d, &me)) => direct.push(it),
+                    _ => theirs.push(it),
+                }
+            }
+            if !theirs.is_empty() {
+                left.push((job, theirs));
+            }
+        }
+        (direct, left)
+    }
+
     /// A batch: the direct changes one by one, then each admin job in its own helper (one
     /// prompt each). A declined prompt stops the rest (they stay as they were). The late binds
     /// of the whole batch (`Ctx::bound`) wait one step in all (a `sys::Step` entered for
@@ -517,6 +549,7 @@ impl Ctx {
         let busy: std::cell::Cell<Option<crate::store_lock::Blocked>> = std::cell::Cell::new(None);
         let late = crate::autostart::sys::Step::new(crate::autostart::sys::STEP_WAIT);
         let bound = |it: Item| late.run(|| Ctx::bound(&*self.pc, it));
+        let (direct, admin) = self.task_undos_routed(direct, admin, &mut done);
         for it in direct {
             let it = match bound(it) {
                 Ok(it) => it,

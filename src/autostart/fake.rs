@@ -416,6 +416,10 @@ impl FakePc {
         v.push(t);
     }
 
+    pub fn remove_task(&self, path: &str) {
+        self.tasks.lock().unwrap().retain(|x| !x.path.eq_ignore_ascii_case(path));
+    }
+
     pub fn fail_tasks(&self, why: &str) {
         *self.tasks_error.lock().unwrap() = Some(why.into());
     }

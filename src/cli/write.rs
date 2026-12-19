@@ -1454,13 +1454,6 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
     if todo.len() > MAX_KEYS {
         return Outcome::fail(Failure::refused("That batch has more than 64 changes to undo: undo them by --record, at most 64 at a time.", "too_many"));
     }
-    // A task's Undo is direct only for this user's own task (the window's rule): told by a fresh
-    // read of the tasks, only when the batch holds one.
-    let own_tasks: BTreeSet<String> = if todo.iter().any(|r| r.location == Location::LogonTask) {
-        crate::autostart::scan::tasks(&*pc, pc.tasks()).part.entries.into_iter().filter(|e| e.task.as_ref().is_some_and(|t| t.own) && own_by_sid(&*pc, &e.ident, &account.sid)).map(|e| e.key).collect()
-    } else {
-        BTreeSet::new()
-    };
     let batch = new_batch_id(now_s);
     let elevated_shell = svc.elevated == Some(true);
     let kept = (svc.kept)();
@@ -1477,7 +1470,21 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
         // The window's `undo_items`: direct for this user's own entries, else the helper's job
         // for the record's place (a task's is task-undo), done in-process from an elevated shell
         // only, else needs_admin.
-        let direct = matches!(r.location, Location::RunUser | Location::StartupUser) || (r.location == Location::LogonTask && own_tasks.contains(&r.key));
+        // A task's Undo is direct only for this user's own task, told by the task itself as it is
+        // now (its principal's SID), whether or not it is still a startup entry. One that is gone
+        // is said so here, by no route: neither needs_admin nor the administrator's evidence
+        // speaks for a task that is not there.
+        let own_task = match &r.ident {
+            Ident::Task { path } if r.location == Location::LogonTask => {
+                if matches!(pc.task(path), Ok(None)) {
+                    out.push(Done { why: Some("gone".into()), ..base });
+                    continue;
+                }
+                own_by_sid(&*pc, &r.ident, &account.sid)
+            }
+            _ => false,
+        };
+        let direct = matches!(r.location, Location::RunUser | Location::StartupUser) || own_task;
         let job = if direct { None } else { elevated::job_for(r.location, true) };
         if !direct && (job.is_none() || !elevated_shell) {
             out.push(Done { why: Some("needs_admin".into()), ..base });
