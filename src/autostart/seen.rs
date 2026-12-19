@@ -2,7 +2,9 @@
 //! many PCs), entry key to first and last seen. "New since the last look" marks the entries the
 //! previous look at this PC did not have: the look is the newest scan of an earlier run of the
 //! app (rescans in one sitting compare with the same baseline). Only locations the previous look
-//! read count: an entry from a location that could not be read then is not "new" now. Pure.
+//! read count: an entry from a location that could not be read then is not "new" now. An entry
+//! that went away and came back is new again: what counts is whether the newest read of its
+//! location had it, not whether any look ever did, and its first-seen date starts over. Pure.
 
 use super::{DateFact, DateKind, Location};
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,19 @@ pub struct PcSeen {
     /// Location tag to the first look that read it (at the latest): an entry first seen after
     /// it was not there then.
     pub read_since: BTreeMap<String, i64>,
+    /// Location tag to the newest look that read it: an entry last seen before it was not there
+    /// then (it went away). A tag without a time (a file from before this was kept) says nothing.
+    pub read_last: BTreeMap<String, i64>,
+}
+
+impl PcSeen {
+    /// Whether an entry last seen at `last` was there at the newest read of its location (the
+    /// part of `key` before `|`). A task only a Full scan reads is not in the ordinary looks
+    /// after it, so a task last seen at the newest Full scan counts as there too.
+    fn there(&self, key: &str, last: i64) -> bool {
+        let tag = key.split('|').next().unwrap_or_default();
+        self.read_last.get(tag).is_none_or(|&read| last >= read) || (tag == Location::LogonTask.tag() && self.read_last.get(FULL_TASKS) == Some(&last))
+    }
 }
 
 /// What a scan is compared with: this PC's previous look.
@@ -95,14 +110,16 @@ impl Baseline {
 pub const FULL_TASKS: &str = "LogonTaskFull";
 
 impl Seen {
-    /// This PC's previous look (empty for a PC never seen, or no PC id).
+    /// This PC's previous look (empty for a PC never seen, or no PC id). An entry that was gone
+    /// at the newest read of its location is not known: found again, it is new.
     pub fn baseline(&self, pc: &str) -> Baseline {
         let Some(p) = self.pcs.get(pc) else { return Baseline::default() };
+        let there = || p.entries.iter().filter(|(k, v)| p.there(k, v.1));
         Baseline {
             last_look: (p.last_look > 0).then_some(p.last_look),
-            known: p.entries.keys().cloned().collect(),
+            known: there().map(|(k, _)| k.clone()).collect(),
             answered: p.answered.iter().cloned().collect(),
-            first: p.entries.iter().map(|(k, v)| (k.clone(), v.0)).collect(),
+            first: there().map(|(k, v)| (k.clone(), v.0)).collect(),
             read_since: p.read_since.clone(),
         }
     }
@@ -124,11 +141,14 @@ impl Seen {
     fn record_tags(&mut self, pc: &str, now: i64, found: &[String], answered: &[&str]) {
         let p = self.pcs.entry(pc.to_string()).or_default();
         let before = (p.last_look > 0).then_some(p.last_look);
+        // Judged by the reads before this look: an entry that was gone and is back.
+        let back: BTreeSet<&String> = found.iter().filter(|k| p.entries.get(*k).is_some_and(|v| !p.there(k, v.1))).collect();
         for l in answered {
             // A location an older file says was read, with no time: at the latest the last look.
             let was = if p.answered.iter().any(|a| a == l) { before.unwrap_or(now) } else { now };
             let r = p.read_since.entry(l.to_string()).or_insert(was);
             *r = (*r).min(now);
+            p.read_last.insert(l.to_string(), now);
         }
         p.last_look = p.last_look.max(now);
         let mut tags: BTreeSet<String> = p.answered.iter().cloned().collect();
@@ -136,7 +156,8 @@ impl Seen {
         p.answered = tags.into_iter().collect();
         for k in found {
             let e = p.entries.entry(k.clone()).or_insert((now, now));
-            e.0 = e.0.min(now);
+            // Back after being away: first seen now, not at its first life.
+            e.0 = if back.contains(k) { now } else { e.0.min(now) };
             e.1 = e.1.max(now);
         }
         if p.entries.len() > MAX_ENTRIES {
