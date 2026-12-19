@@ -1,9 +1,10 @@
 //! The PC, read-only: every read of the scanner's `Pc` handed to the PC inside, every write
 //! refused before it can reach it, and every read of a file or folder BY ITS NAME judged first
-//! (`Gate`). The command line's PC (VibeBoot-cli.exe, `cli`): it only reads, so nothing it can
-//! call changes the PC, and the inner PC's three writes (a StartupApproved value, a service's
-//! start type, a task's Enabled flag) are never named from it: its exe carries no route to them
-//! (tests/pe.rs reads the import table). The window never uses it. VibeScamCheck's
+//! (`Gate`). The command line's PC (VibeBoot-cli.exe, `cli`): `list` and `history` read through
+//! it alone, so nothing they call changes the PC. The inner PC's three writes (a StartupApproved
+//! value, a service's start type, a task's Enabled flag) are refused here; `apply` and `undo`
+//! make them only through `direct::Direct`, which lets one batch's own switches through, and the
+//! admin helper's job in an elevated shell. The window never uses it. VibeScamCheck's
 //! `machine/readonly.rs` is the model (the two apps share `autostart` word for word); this one
 //! also judges each path before the PC inside opens it.
 //!

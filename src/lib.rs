@@ -6,8 +6,9 @@
 //! copy of this exe, and `records` keeps its own admin-only records of the task switch-offs it
 //! made; `controller` ties it to the window, which only lays out and draws.
 //! `cli` is VibeBoot-cli.exe's (src/bin/vibeboot-cli.rs): the same scan and the journal for
-//! scripts and AI agents, read-only (`readonly`: the PC with its writes refused and its reads by
-//! name judged first), with the vibeware-cli library's `cli_core` and `cli_guard` and the
+//! scripts and AI agents. It reads through `readonly` (the PC with its writes refused and its
+//! reads by name judged first) and switches exactly as the window does through plan, apply and
+//! undo (`direct`, and the admin helper's job in an elevated shell), with the vibeware-cli library's `cli_core` and `cli_guard` and the
 //! family's shared `cli_mask`. `store_lock` is the journal's lock across processes, shared
 //! byte for byte with the other apps whose window and companion share a journal.
 

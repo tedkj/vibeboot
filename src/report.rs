@@ -1,5 +1,5 @@
 //! Copy report / Save report: plain text, English, every entry (the window's filters and folds
-//! aside) with its location, command, signer, dates and state; footer "VibeBoot 0.1.0". Every
+//! aside) with its location, command, signer, dates and state; footer "VibeBoot <version>". Every
 //! text from outside is cleaned (bidi and invisible characters gone).
 
 use crate::autostart::{DateFact, Entry, FileState, Signer, Switch, dates, switch, text};

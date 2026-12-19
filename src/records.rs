@@ -1,7 +1,7 @@
 //! The helper's own records of the task switch-offs it made, kept where
 //! only administrators can write: `HKLM\SOFTWARE\VibeBoot` on the real PC, one REG_BINARY JSON
 //! value per off, named by its 128-bit id (the family's pattern: VibePath's and VibeScamCheck's
-//! undo records). The journal in `%LOCALAPPDATA%\VibeBoot` (or the stick) is for showing and
+//! undo records). The journal in `%LOCALAPPDATA%\com.tedkj.vibeboot` (or the stick) is for showing and
 //! history; it can be written without admin rights, so the elevated `task-undo` never lifts the
 //! Windows-own task lock on its word.
 //!
