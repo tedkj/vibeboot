@@ -220,6 +220,8 @@ pub enum Msg {
     Saved(Result<PathBuf, String>),
     /// A state file's write was refused by a read-only file at its lock's name (said once).
     NotOurs(&'static str),
+    /// The journal as its file holds it now, read again when the Journal opens.
+    JournalRead(Journal),
 }
 
 /// Which row is picked.
@@ -940,6 +942,10 @@ impl App {
             }
             Msg::Saved(Err(e)) => self.toast(&format!("The report could not be saved: {e}"), ToastKind::Error, None),
             Msg::NotOurs(words) => self.toast(words, ToastKind::Error, None),
+            Msg::JournalRead(j) => {
+                self.st.borrow_mut().journal = j;
+                self.refresh_journal();
+            }
         }
         let rescan = {
             let mut st = self.st.borrow_mut();
@@ -1885,6 +1891,14 @@ impl App {
         if let Some(ui) = self.ui() {
             ui.set_journal_open(true);
         }
+        // The command line writes the journal too: its file is read again (off this thread), so
+        // a batch it applied or undid while the window was open shows, and Undo is offered for
+        // what can still be undone.
+        let store = self.journal_store.clone();
+        self.bg(move || {
+            store.refresh();
+            Msg::JournalRead(store.current())
+        });
     }
 
     fn refresh_journal(&self) {

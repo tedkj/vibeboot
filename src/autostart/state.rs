@@ -200,6 +200,20 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         v
     }
 
+    /// Reads the file again and takes it as this window's copy, for a file another program writes
+    /// too (the companion's batches in the journal). Only a file that reads and parses is taken:
+    /// one that is missing, garbled or cannot be read right now leaves the copy as it was. Changes
+    /// not written yet stay queued and still show on top (`current`). Waits for a write of this
+    /// store that is under way, so call it off the UI thread.
+    pub fn refresh(&self) {
+        let _w = lock(&self.write);
+        if let Ok(b) = self.read_now()
+            && let Ok(v) = serde_json::from_slice::<T>(&b)
+        {
+            *lock(&self.own) = v;
+        }
+    }
+
     /// The file's bytes, read without the lock. A companion puts a `locked` store's file in place
     /// through a handle that keeps the new file to itself for a moment after the rename, so a
     /// sharing violation there is read again after short pauses (about 100 ms in all) before it
