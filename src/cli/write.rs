@@ -1290,8 +1290,9 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
     // A machine-wide row comes ONLY from a plan an elevated `plan` bound in the
     // helper's admin-only store, by these exact bytes (the one buffer read above); the binding is
     // taken (consumed) below, in an elevated shell, after the rows are judged again (that only
-    // reads) and before anything is journaled or changed: a plan none of whose rows is still a
-    // change spends no binding, so it stays applicable as its claim does. A plan without such
+    // reads) and the batch's pending records are in the journal, before anything is changed: a
+    // plan none of whose rows is still a change spends no binding, and neither does one whose
+    // records the journal would not take (busy), so each stays applicable as its claim does. A plan without such
     // rows is re-judged without the elevated routes whatever the shell is, so no row of it can
     // become machine-wide.
     let bound = plan.rows.iter().any(|r| r.job.is_some());
@@ -1361,14 +1362,6 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         out.push(Done { why: None, ..shown });
         go.push(Go { row: n, req, read, key: e.key.clone(), name: e.name.clone(), job: fresh.job });
     }
-    // The binding, taken only when something is to be done (above): nothing journaled or changed
-    // before it.
-    if elevated_rows
-        && !go.is_empty()
-        && let Err(e) = elevated::take_plan(&(svc.kept)(), id, &bytes, now_ms / 1000)
-    {
-        return Outcome::fail(unbound(&e));
-    }
     let mk = Masker::new(private, &account, &(svc.profiles)(&*pc));
     let mut written = true;
     if !go.is_empty() {
@@ -1377,6 +1370,14 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
         let recs: Vec<Record> = go.iter().enumerate().map(|(k, g)| b.record(k + 1, &g.key, &g.name, &g.req, &g.read, plan.rows[g.row].undo_of.clone())).collect();
         if let Err(f) = write_pending(svc, &batch, &recs) {
             return Outcome::fail(f);
+        }
+        // The binding, taken only when something is to be done and its records are in the
+        // journal: a journal that is busy just now leaves the plan as it was, to be applied again.
+        // Nothing is changed before it; a binding gone in between leaves the records refused.
+        if elevated_rows && let Err(e) = elevated::take_plan(&(svc.kept)(), id, &bytes, now_ms / 1000) {
+            let refused: Vec<Record> = recs.iter().map(|r| Record { status: Status::Refused("not made: its plan was no longer the one an elevated plan bound".into()), ..r.clone() }).collect();
+            let _ = write_outcomes(svc, &refused);
+            return Outcome::fail(unbound(&e));
         }
         claim.keep = true;
         if claim.set("started").is_err() {
