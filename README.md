@@ -120,7 +120,7 @@ the scanner's notes come as codes. Without `--private` it also withholds the pro
 as accounts; `withheld` lists them.
 
 Switching from a script: `list` prints each entry's `key` and `index` and the listing's `list_id`;
-`plan off n3 n7 --list <list_id>` (or by keys) saves a plan and says per entry what it would do;
+`plan off n3 n7 --list <list_id>` (or by keys, each in quotes, as a key holds a `|`: `plan off "RunUser|Steam"`) saves a plan and says per entry what it would do;
 `apply <plan id>` makes it and answers the `batch` id; `undo <batch>` takes it back. The window's
 Journal shows the same changes and its Undo takes them back too. A change's journal record is on
 disk before the change is made; a command killed half way leaves a pending record that the next
