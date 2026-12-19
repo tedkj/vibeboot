@@ -227,6 +227,22 @@ pub mod sys {
         Ok(n)
     }
 
+    /// A list's count for the walk: one that could not be counted is walked as empty, and noted,
+    /// so the tasks or folders it holds read as not read instead of as not there.
+    fn counted(n: Result<i32, String>, errors: &mut Vec<String>) -> i32 {
+        n.unwrap_or_else(|e| {
+            errors.push(e);
+            0
+        })
+    }
+
+    /// A task's Enabled as its getter answered: a failed read is an error (the task is then a row
+    /// that could not be read), never "switched off".
+    fn enabled_of(hr: HRESULT, en: VARIANT_BOOL) -> Result<bool, String> {
+        check(hr, "whether a task is on or off could not be read")?;
+        Ok(en != 0)
+    }
+
     fn item(c: &Obj, i: i32) -> Result<Obj, String> {
         let mut p: *mut c_void = std::ptr::null_mut();
         // SAFETY: get_Item(VARIANT, I**) with a 1-based VT_I4 index.
@@ -252,6 +268,7 @@ pub mod sys {
     fn read_task(t: &Obj) -> Result<TaskRaw, String> {
         let path = bstr_of(t, slot::TASK_PATH).map_err(|hr| text::os_words(hr as u32))?.text(1024).map_err(|_| "a task path over 1024 units".to_string())?;
         let mut raw = TaskRaw { path, ..TaskRaw::default() };
+        let enabled;
         // SAFETY: the IRegisteredTask getters, each with its own out type.
         unsafe {
             let mut st = 0i32;
@@ -261,9 +278,7 @@ pub mod sys {
             }
             let mut en: VARIANT_BOOL = 0;
             let f: extern "system" fn(*mut c_void, *mut VARIANT_BOOL) -> HRESULT = std::mem::transmute(t.f(slot::TASK_ENABLED));
-            if f(t.0, &mut en) >= 0 {
-                raw.enabled = en != 0;
-            }
+            enabled = enabled_of(f(t.0, &mut en), en);
             let mut d = 0f64;
             let f: extern "system" fn(*mut c_void, *mut f64) -> HRESULT = std::mem::transmute(t.f(slot::TASK_LAST_RUN));
             if f(t.0, &mut d) >= 0 {
@@ -275,6 +290,7 @@ pub mod sys {
                 raw.last_result = r;
             }
         }
+        raw.enabled = enabled?;
         // The XML, capped: a bigger one is read as empty (the parser then says so).
         raw.xml = match bstr_of(t, slot::TASK_XML) {
             Ok(b) => b.text(MAX_XML / 2).unwrap_or_default(),
@@ -295,7 +311,7 @@ pub mod sys {
         };
         if hr >= 0 {
             let tasks = Obj(tasks);
-            for i in 1..=count(&tasks).unwrap_or(0) {
+            for i in 1..=counted(count(&tasks), errors) {
                 if out.len() >= MAX_TASKS {
                     // One more task than the cap: the walk stops here and says so.
                     *stopped = true;
@@ -321,7 +337,7 @@ pub mod sys {
             return;
         }
         let subs = Obj(subs);
-        for i in 1..=count(&subs).unwrap_or(0) {
+        for i in 1..=counted(count(&subs), errors) {
             match item(&subs, i) {
                 Ok(sub) => walk(&sub, depth + 1, out, errors, stopped),
                 Err(e) => errors.push(e),
