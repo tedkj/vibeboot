@@ -1250,11 +1250,11 @@ struct WindowFiles {
     unreadable: Vec<&'static str>,
 }
 
-fn window_files(svc: &Services, guid: &str) -> WindowFiles {
+fn window_files(svc: &Services, guid: &str, account: &str) -> WindowFiles {
     let mut unreadable = Vec::new();
     let seen: StateFile<Seen> = read_state(svc, &svc.local_data().join("seen.json"));
     let baseline = match seen {
-        StateFile::Read(s) => Some(s.baseline(guid)),
+        StateFile::Read(s) => Some(s.baseline(guid, account)),
         StateFile::Missing => Some(Baseline::default()),
         StateFile::Unreadable => {
             unreadable.push("seen.json");
@@ -1486,11 +1486,11 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
     let deadline = t0 + Duration::from_millis(svc.deadline_ms);
     let pc = (svc.pc)();
     let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
-    let files = window_files(svc, &guid);
+    let account = pc.account();
+    let files = window_files(svc, &guid, &account.sid);
     let sc = scan_pc(pc.clone(), files.switched_off.clone(), deadline);
     let now = (svc.now_ms)() / 1000;
     let now_ft = dates::filetime_from_unix(now);
-    let account = pc.account();
     let mk = Masker::new(a.private, &account, &(svc.profiles)(&*pc));
     // Every entry read, by key: the indexes plan takes, and this listing's id (`write::list_id`).
     let order = write::key_order(&sc.entries);
@@ -1577,7 +1577,7 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
             Err("partial")
         } else {
             let answered: Vec<Location> = sc.answered.iter().copied().filter(|l| !sc.failed.iter().any(|(f, _)| f == l)).collect();
-            write::record_look(svc, &guid, now, &sc.entries, &answered, svc.elevated == Some(true))
+            write::record_look(svc, &guid, &account.sid, now, &sc.entries, &answered, svc.elevated == Some(true))
         };
         result.set("look", obj! { "recorded" => look.is_ok(), "why" => look.err() });
     }

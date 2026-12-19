@@ -4,9 +4,11 @@
 //! app (rescans in one sitting compare with the same baseline). Only locations the previous look
 //! read count: an entry from a location that could not be read then is not "new" now. An entry
 //! that went away and came back is new again: what counts is whether the newest read of its
-//! location had it, not whether any look ever did, and its first-seen date starts over. Pure.
+//! location had it, not whether any look ever did, and its first-seen date starts over. An
+//! account's own places (its Run keys, its Startup folder, its view of the tasks) are kept apart
+//! by account: another account's look at the same PC says nothing about them. Pure.
 
-use super::{DateFact, DateKind, Location};
+use super::{DateFact, DateKind, Hive, Location};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,15 +46,79 @@ pub struct PcSeen {
     /// Location tag to the newest look that read it: an entry last seen before it was not there
     /// then (it went away). A tag without a time (a file from before this was kept) says nothing.
     pub read_last: BTreeMap<String, i64>,
+    /// The tasks the account's own view listed at a look that did not read every task: the
+    /// others were seen only by looks that read every task (hidden from the account).
+    pub in_view: BTreeSet<String>,
+}
+
+/// Whether a place is an account's own (`tag@SID` in this file): this user's Run keys and
+/// Startup folder, its view of the tasks, and the reads of every task beside that view.
+fn per_account(tag: &str) -> bool {
+    tag == FULL_TASKS || Location::ALL.into_iter().any(|l| l.tag() == tag && (matches!(l, Location::StartupUser | Location::LogonTask) || l.reg().is_some_and(|(h, _)| h == Hive::User)))
+}
+
+/// A place's tag, or an entry key, as `account`'s own when the place is per account.
+fn own(stored: &str, account: &str) -> String {
+    let (tag, rest) = stored.split_once('|').map_or((stored, None), |(t, r)| (t, Some(r)));
+    match rest {
+        _ if !per_account(tag) => stored.to_string(),
+        Some(r) => format!("{tag}@{account}|{r}"),
+        None => format!("{tag}@{account}"),
+    }
+}
+
+/// A stored tag or key as `account` reads it: its own without the account, one of no account
+/// as it is, another account's None.
+fn as_read(stored: &str, account: &str) -> Option<String> {
+    let (tag, rest) = stored.split_once('|').map_or((stored, None), |(t, r)| (t, Some(r)));
+    let tag = match tag.split_once('@') {
+        Some((t, a)) if a == account => t,
+        Some(_) => return None,
+        None => tag,
+    };
+    Some(rest.map_or_else(|| tag.to_string(), |r| format!("{tag}|{r}")))
 }
 
 impl PcSeen {
     /// Whether an entry last seen at `last` was there at the newest read of its location (the
-    /// part of `key` before `|`). A task only a Full scan reads is not in the ordinary looks
-    /// after it, so a task last seen at the newest Full scan counts as there too.
+    /// part of `key` before `|`). A task only a look that read every task lists is not in the
+    /// account's own looks after it, so one last seen at the newest such look counts as there
+    /// too; a task the account's own view listed is judged by that view.
     fn there(&self, key: &str, last: i64) -> bool {
         let tag = key.split('|').next().unwrap_or_default();
-        self.read_last.get(tag).is_none_or(|&read| last >= read) || (tag == Location::LogonTask.tag() && self.read_last.get(FULL_TASKS) == Some(&last))
+        if self.read_last.get(tag).is_none_or(|&read| last >= read) {
+            return true;
+        }
+        let (place, account) = tag.split_once('@').map_or((tag, None), |(t, a)| (t, Some(a)));
+        let full = account.map_or_else(|| FULL_TASKS.to_string(), |a| format!("{FULL_TASKS}@{a}"));
+        place == Location::LogonTask.tag() && !self.in_view.contains(key) && self.read_last.get(&full) == Some(&last)
+    }
+
+    /// An older file's per-account places, kept with no account, become `account`'s: the
+    /// account that reads them first.
+    fn claim(&mut self, account: &str) {
+        let old = |s: &str| per_account(s.split('|').next().unwrap_or_default());
+        for k in self.entries.keys().filter(|k| old(k)).cloned().collect::<Vec<_>>() {
+            if let Some(v) = self.entries.remove(&k) {
+                let e = self.entries.entry(own(&k, account)).or_insert(v);
+                *e = (e.0.min(v.0), e.1.max(v.1));
+            }
+        }
+        for a in &mut self.answered {
+            if old(a) {
+                *a = own(a, account);
+            }
+        }
+        self.answered.sort();
+        self.answered.dedup();
+        for (times, keep) in [(&mut self.read_since, i64::min as fn(i64, i64) -> i64), (&mut self.read_last, i64::max)] {
+            for t in times.keys().filter(|t| old(t)).cloned().collect::<Vec<_>>() {
+                if let Some(v) = times.remove(&t) {
+                    let e = times.entry(own(&t, account)).or_insert(v);
+                    *e = keep(*e, v);
+                }
+            }
+        }
     }
 }
 
@@ -110,55 +176,75 @@ impl Baseline {
 pub const FULL_TASKS: &str = "LogonTaskFull";
 
 impl Seen {
-    /// This PC's previous look (empty for a PC never seen, or no PC id). An entry that was gone
-    /// at the newest read of its location is not known: found again, it is new.
-    pub fn baseline(&self, pc: &str) -> Baseline {
+    /// This PC's previous look as `account` (its SID) sees it (empty for a PC never seen, or no
+    /// PC id): the machine's places, and this account's own. An entry that was gone at the
+    /// newest read of its location is not known: found again, it is new.
+    pub fn baseline(&self, pc: &str, account: &str) -> Baseline {
         let Some(p) = self.pcs.get(pc) else { return Baseline::default() };
-        let there = || p.entries.iter().filter(|(k, v)| p.there(k, v.1));
+        let mut p = p.clone();
+        p.claim(account);
+        let there: Vec<(String, i64)> = p.entries.iter().filter(|(k, v)| p.there(k, v.1)).filter_map(|(k, v)| Some((as_read(k, account)?, v.0))).collect();
         Baseline {
             last_look: (p.last_look > 0).then_some(p.last_look),
-            known: there().map(|(k, _)| k.clone()).collect(),
-            answered: p.answered.iter().cloned().collect(),
-            first: there().map(|(k, v)| (k.clone(), v.0)).collect(),
-            read_since: p.read_since.clone(),
+            known: there.iter().map(|(k, _)| k.clone()).collect(),
+            answered: p.answered.iter().filter_map(|t| as_read(t, account)).collect(),
+            first: there.into_iter().collect(),
+            read_since: p.read_since.iter().filter_map(|(t, &r)| Some((as_read(t, account)?, r))).collect(),
         }
     }
 
-    /// A look at `pc` at `now`: every entry it found, and the locations it read.
-    pub fn record(&mut self, pc: &str, now: i64, found: &[String], answered: &[Location]) {
-        let tags: Vec<&str> = answered.iter().map(|l| l.tag()).collect();
-        self.record_tags(pc, now, found, &tags);
+    /// A look at `pc` by `account` (its SID) at `now`: every entry it found, the locations it
+    /// read, and those it read only in part (`in_part`: a row that could not be read, a walk
+    /// cut short), which say what was there but never what went away.
+    pub fn record(&mut self, pc: &str, account: &str, now: i64, found: &[String], answered: &[Location], in_part: &[Location]) {
+        self.look(pc, account, now, found, answered, in_part, false);
     }
 
-    /// `record` for a look that was a Full scan: its read of every task counts as `FULL_TASKS`
-    /// too.
-    pub fn record_full(&mut self, pc: &str, now: i64, found: &[String], answered: &[Location]) {
-        let mut tags: Vec<&str> = answered.iter().map(|l| l.tag()).collect();
-        tags.push(FULL_TASKS);
-        self.record_tags(pc, now, found, &tags);
+    /// `record` for a look that read every task (a Full scan, or a look made as administrator):
+    /// its read of every task counts as `FULL_TASKS` too.
+    pub fn record_full(&mut self, pc: &str, account: &str, now: i64, found: &[String], answered: &[Location], in_part: &[Location]) {
+        self.look(pc, account, now, found, answered, in_part, true);
     }
 
-    fn record_tags(&mut self, pc: &str, now: i64, found: &[String], answered: &[&str]) {
+    #[allow(clippy::too_many_arguments)]
+    fn look(&mut self, pc: &str, account: &str, now: i64, found: &[String], answered: &[Location], in_part: &[Location], every_task: bool) {
+        let tags = |ls: &[Location]| -> Vec<String> {
+            let mut t: Vec<&str> = ls.iter().map(|l| l.tag()).collect();
+            if every_task && ls.contains(&Location::LogonTask) {
+                t.push(FULL_TASKS);
+            }
+            t.into_iter().map(|t| own(t, account)).collect()
+        };
+        let (answered, in_part) = (tags(answered), tags(in_part));
+        let found: Vec<String> = found.iter().map(|k| own(k, account)).collect();
         let p = self.pcs.entry(pc.to_string()).or_default();
+        p.claim(account);
         let before = (p.last_look > 0).then_some(p.last_look);
         // Judged by the reads before this look: an entry that was gone and is back.
         let back: BTreeSet<&String> = found.iter().filter(|k| p.entries.get(*k).is_some_and(|v| !p.there(k, v.1))).collect();
-        for l in answered {
+        for l in &answered {
             // A location an older file says was read, with no time: at the latest the last look.
             let was = if p.answered.iter().any(|a| a == l) { before.unwrap_or(now) } else { now };
-            let r = p.read_since.entry(l.to_string()).or_insert(was);
+            let r = p.read_since.entry(l.clone()).or_insert(was);
             *r = (*r).min(now);
-            p.read_last.insert(l.to_string(), now);
+            // A place read only in part does not say what went away.
+            if !in_part.contains(l) {
+                p.read_last.insert(l.clone(), now);
+            }
         }
         p.last_look = p.last_look.max(now);
         let mut tags: BTreeSet<String> = p.answered.iter().cloned().collect();
-        tags.extend(answered.iter().map(|l| l.to_string()));
+        tags.extend(answered.iter().cloned());
         p.answered = tags.into_iter().collect();
-        for k in found {
+        let task = format!("{}@", Location::LogonTask.tag());
+        for k in &found {
             let e = p.entries.entry(k.clone()).or_insert((now, now));
             // Back after being away: first seen now, not at its first life.
             e.0 = if back.contains(k) { now } else { e.0.min(now) };
             e.1 = e.1.max(now);
+            if !every_task && k.starts_with(&task) {
+                p.in_view.insert(k.clone());
+            }
         }
         if p.entries.len() > MAX_ENTRIES {
             let mut by_last: Vec<(i64, String)> = p.entries.iter().map(|(k, v)| (v.1, k.clone())).collect();
@@ -167,6 +253,8 @@ impl Seen {
                 p.entries.remove(&k);
             }
         }
+        let entries = &p.entries;
+        p.in_view.retain(|k| entries.contains_key(k));
         self.recent.retain(|x| x != pc);
         self.recent.insert(0, pc.to_string());
         self.recent.truncate(MAX_PCS);

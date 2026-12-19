@@ -843,7 +843,7 @@ fn facts_at(sc: &Scanned, i: usize) -> Facts {
 
 /// The fresh scan the writer works on (as `list`'s, with its deadline).
 fn scan_now(svc: &Services, pc: &Arc<dyn Pc>, guid: &str) -> Scanned {
-    let files = window_files(svc, guid);
+    let files = window_files(svc, guid, &pc.account().sid);
     scan_pc(pc.clone(), files.switched_off, Instant::now() + Duration::from_millis(svc.deadline_ms))
 }
 
@@ -1584,19 +1584,22 @@ pub type Look = Result<(), &'static str>;
 /// Record this listing as a look at this PC, as every window scan does (`record_seen`:
 /// `Seen::record`, or `record_full` when every task was read, as an elevated shell reads them):
 /// every entry found and the places that answered (those that failed left out), at `now` (unix
-/// seconds). Only for a listing that is complete (`partial`: none); seen.json is written only
-/// under its lock across processes (`store_lock::update_locked`: read afresh, changed, written
-/// whole; the window's seen store takes the same lock), and a garbled one is refused, never
-/// repaired (`damaged`: the window keeps it aside on its next save).
-pub fn record_look(svc: &Services, guid: &str, now: i64, entries: &[Entry], answered: &[Location], every_task: bool) -> Look {
+/// seconds), by `account` (its SID: this user's own places are kept apart by account). A place
+/// with a row that could not be read was read only in part. Only for a listing that is complete
+/// (`partial`: none); seen.json is written only under its lock across processes
+/// (`store_lock::update_locked`: read afresh, changed, written whole; the window's seen store
+/// takes the same lock), and a garbled one is refused, never repaired (`damaged`: the window
+/// keeps it aside on its next save).
+pub fn record_look(svc: &Services, guid: &str, account: &str, now: i64, entries: &[Entry], answered: &[Location], every_task: bool) -> Look {
     let keys: Vec<String> = entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect();
+    let in_part: Vec<Location> = answered.iter().copied().filter(|l| entries.iter().any(|e| e.location == *l && e.anonymous())).collect();
     let full = every_task && answered.contains(&Location::LogonTask);
     // A fresh portable copy has no VibeBoot-data yet: made first, so the lock can be taken.
     if svc.data_root(true).is_err() {
         return Err("unwritable");
     }
     store_lock::update_locked::<crate::autostart::seen::Seen, (), ()>(&svc.local_data().join("seen.json"), store_lock::COMPANION_WAIT, STATE_CAP, |s| {
-        if full { s.record_full(guid, now, &keys, answered) } else { s.record(guid, now, &keys, answered) }
+        if full { s.record_full(guid, account, now, &keys, answered, &in_part) } else { s.record(guid, account, now, &keys, answered, &in_part) }
         Ok(())
     })
     .map_err(|r| match r {

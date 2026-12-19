@@ -54,6 +54,8 @@ pub struct Services {
     pub writable: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
     /// Tests: work runs on the UI thread, at once or held (`hold`) until `release`.
     pub manual: bool,
+    /// The window runs as administrator: its scan reads every task.
+    pub elevated: bool,
     pub hold: Cell<bool>,
     /// A web page in the browser (About's link).
     pub open_url: Box<dyn Fn(&str)>,
@@ -92,6 +94,7 @@ impl Services {
             hwnd: Box::new(crate::host::active_window),
             writable: Arc::new(crate::portable::writable),
             manual: false,
+            elevated: crate::helper::elevated(),
             hold: Cell::new(false),
             // The shell can take a moment: never on the window's thread.
             open_url: Box::new(|u| {
@@ -1053,7 +1056,7 @@ impl App {
         {
             let mut st = self.st.borrow_mut();
             st.loaded = true;
-            st.baseline = seen.baseline(&guid);
+            st.baseline = seen.baseline(&guid, &self.svc.pc.account().sid);
             st.guid = guid;
             st.journal = j;
             st.read_only = writable == Some(false);
@@ -1297,7 +1300,7 @@ impl App {
 
     /// First seen: once per scan, when every location answered and the state files are in.
     fn record_seen(&self) {
-        let (guid, now, keys, answered, full) = {
+        let (guid, now, keys, answered, in_part, full) = {
             let mut st = self.st.borrow_mut();
             if !st.loaded || st.scan.finished.is_none() || st.scan.seen_recorded {
                 return;
@@ -1305,14 +1308,18 @@ impl App {
             st.scan.seen_recorded = true;
             let failed: HashSet<Location> = st.scan.failed.iter().map(|(l, _)| *l).collect();
             let answered: Vec<Location> = st.scan.answered.iter().copied().filter(|l| !failed.contains(l)).collect();
-            let full = st.scan.full && answered.contains(&Location::LogonTask);
-            (st.guid.clone(), st.scan.finished.unwrap_or(0), st.scan.entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect::<Vec<_>>(), answered, full)
+            // A window started as administrator reads every task, as a Full scan does.
+            let full = (st.scan.full || self.svc.elevated) && answered.contains(&Location::LogonTask);
+            // A place with a row that could not be read (a walk cut short ends in one too).
+            let in_part: Vec<Location> = answered.iter().copied().filter(|l| st.scan.entries.iter().any(|e| e.location == *l && e.anonymous())).collect();
+            (st.guid.clone(), st.scan.finished.unwrap_or(0), st.scan.entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect::<Vec<_>>(), answered, in_part, full)
         };
         let seen = self.seen_store.clone();
+        let account = self.svc.pc.account().sid;
         // A read-only file planted at seen.json's lock name: the look stays queued (written once the
         // file is gone), and the window says so once.
         let f = move || {
-            seen.change(Arc::new(move |s: &mut Seen| if full { s.record_full(&guid, now, &keys, &answered) } else { s.record(&guid, now, &keys, &answered) }));
+            seen.change(Arc::new(move |s: &mut Seen| if full { s.record_full(&guid, &account, now, &keys, &answered, &in_part) } else { s.record(&guid, &account, now, &keys, &answered, &in_part) }));
             seen.take_not_ours().then_some(Msg::NotOurs(SEEN_NOT_OURS))
         };
         if self.svc.manual {
