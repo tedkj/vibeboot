@@ -84,8 +84,9 @@ impl PcSeen {
     /// part of `key` before `|`). A task only a look that read every task lists is not in the
     /// account's own looks after it, so it is judged by those looks alone: there when last seen
     /// at or after their newest whole read, or when no such read has a time (a file from before
-    /// they were kept, which says nothing, as for any place). A task the account's own view
-    /// listed is judged by that view, and so is every task on a PC no such look ever read.
+    /// they were kept, which says nothing, as for any place) or no such look was ever recorded
+    /// (a file 0.2.5 wrote kept no view, and a window it ran as administrator recorded the
+    /// hidden tasks as the view's). A task the account's own view listed is judged by that view.
     fn there(&self, key: &str, last: i64) -> bool {
         let tag = key.split('|').next().unwrap_or_default();
         if self.read_last.get(tag).is_none_or(|&read| last >= read) {
@@ -93,7 +94,7 @@ impl PcSeen {
         }
         let (place, account) = tag.split_once('@').map_or((tag, None), |(t, a)| (t, Some(a)));
         let full = account.map_or_else(|| FULL_TASKS.to_string(), |a| format!("{FULL_TASKS}@{a}"));
-        place == Location::LogonTask.tag() && !self.in_view.contains(key) && self.answered.contains(&full) && self.read_last.get(&full).is_none_or(|&r| last >= r)
+        place == Location::LogonTask.tag() && !self.in_view.contains(key) && self.read_last.get(&full).is_none_or(|&r| last >= r)
     }
 
     /// An older file's per-account places, kept with no account, become `account`'s: the
