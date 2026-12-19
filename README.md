@@ -33,7 +33,8 @@ Slint interface, with no browser engine inside.
   signer, dates and state.
 - **Portable.** On a USB stick (or with a file named `portable` beside the exe) it keeps its
   settings and journal in a `VibeBoot-data` folder next to the exe, one journal per PC, so Undo
-  still works on the next visit.
+  still works on the next visit. The PC's own disk never counts as a stick, whatever kind of
+  disk it is: there only the `portable` file makes a copy portable.
 
 ## What it touches on your PC
 

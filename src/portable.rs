@@ -4,6 +4,12 @@
 //! volume's disk reports `BusTypeUsb`, `BusTypeSd` or `BusTypeMmc` (`IOCTL_STORAGE_QUERY_PROPERTY`
 //! on the volume opened with no access). A USB SSD is "fixed" to Windows but USB on its bus.
 //!
+//! The PC's own disk is never a stick: when the exe is on the volume that holds the Windows
+//! folder or the user's Local AppData folder, the app is installed-mode whatever the drive type
+//! or bus says (a laptop whose built-in storage is eMMC, a Windows started from a USB disk). Only
+//! the `portable` file makes a copy there portable. The window and the command line both ask
+//! `setup`, so they always agree.
+//!
 //! Portable: settings in `<exe folder>\VibeBoot-data\config\`, local state (`seen.json`,
 //! `journal.json`) in `<exe folder>\VibeBoot-data\local\`, created on the first write. Nothing
 //! is written to the PC's profile or registry by the app except the changes the user makes.
@@ -35,10 +41,20 @@ const BUS_USB: u32 = 7;
 const BUS_SD: u32 = 0xC;
 const BUS_MMC: u32 = 0xD;
 
-/// The rule, pure: the marker file, a removable drive, or a USB/SD/MMC bus.
-pub fn decide(marker: bool, drive_type: u32, bus: Option<u32>) -> Option<Why> {
+/// Whether the exe's volume is one of the PC's own (the Windows folder's, the Local AppData
+/// folder's), by their volume GUID names (`\\?\Volume{...}\`). Pure: a name that could not be read
+/// (None) matches nothing.
+pub fn own_disk(exe_volume: Option<&str>, pc_volumes: &[Option<String>]) -> bool {
+    exe_volume.is_some_and(|exe| pc_volumes.iter().flatten().any(|pc| pc.eq_ignore_ascii_case(exe)))
+}
+
+/// The rule, pure: the marker file; else never on the PC's own disk (`own_disk`); else a
+/// removable drive, or a USB/SD/MMC bus.
+pub fn decide(marker: bool, own_disk: bool, drive_type: u32, bus: Option<u32>) -> Option<Why> {
     if marker {
         Some(Why::Marker)
+    } else if own_disk {
+        None
     } else if drive_type == DRIVE_REMOVABLE || bus.is_some_and(|b| matches!(b, BUS_USB | BUS_SD | BUS_MMC)) {
         Some(Why::Removable)
     } else {
@@ -56,6 +72,36 @@ pub fn has_marker(dir: &Path) -> bool {
 pub fn portable_paths(exe_dir: &Path) -> Paths {
     let data = exe_dir.join(DATA);
     Paths { config: data.join("config"), local_data: data.join("local") }
+}
+
+/// The volume GUID name (`\\?\Volume{...}\`) of the volume `path` is on: its mount point
+/// (`GetVolumePathNameW`) asked for its name. None when either cannot be read.
+fn volume_name(path: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeNameForVolumeMountPointW, GetVolumePathNameW};
+    let p = crate::host::wide_path(path);
+    let mut root = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated path, a buffer and its length.
+    if unsafe { GetVolumePathNameW(p.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return None;
+    }
+    let mut vol = vec![0u16; 64];
+    // SAFETY: the NUL-terminated root from above, a buffer of 64 units (a volume GUID path is 49).
+    if unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), vol.as_mut_ptr(), vol.len() as u32) } == 0 {
+        return None;
+    }
+    let n = vol.iter().position(|&u| u == 0)?;
+    Some(String::from_utf16_lossy(&vol[..n])).filter(|s| !s.is_empty())
+}
+
+/// The volume names of the PC's own disk: the Windows folder's and the user's Local AppData
+/// folder's (each None when it cannot be read). Only a folder on a drive letter is asked: a
+/// Local AppData pointed at a server is no disk of this PC, and asking could hang the start.
+fn pc_volumes() -> [Option<String>; 2] {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
+    let on_a_letter = |d: &PathBuf| matches!(d.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)));
+    let name = |d: Option<PathBuf>| d.filter(on_a_letter).and_then(|d| volume_name(&d));
+    [name(crate::host::windows_dir(false)), name(crate::host::known_folder(&FOLDERID_LocalAppData))]
 }
 
 /// The exe's volume: its drive type and its disk's bus type (None when it cannot be asked).
@@ -112,8 +158,10 @@ pub fn setup(exe: Option<&Path>, installed: Paths, dev_home: Option<PathBuf>) ->
     let Some(exe) = exe else { return Setup { paths: installed, portable: None } };
     let Some(dir) = exe.parent() else { return Setup { paths: installed, portable: None } };
     let marker = has_marker(dir);
-    let (drive, bus) = if marker { (0, None) } else { volume_of(exe) };
-    match decide(marker, drive, bus) {
+    // The PC's own disk is asked first: there the drive type and the bus are never looked at.
+    let own = !marker && own_disk(volume_name(exe).as_deref(), &pc_volumes());
+    let (drive, bus) = if marker || own { (0, None) } else { volume_of(exe) };
+    match decide(marker, own, drive, bus) {
         Some(why) => Setup { paths: portable_paths(dir), portable: Some((dir.join(DATA), why)) },
         None => Setup { paths: installed, portable: None },
     }
