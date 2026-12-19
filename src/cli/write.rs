@@ -1484,10 +1484,11 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
         // A task's Undo is direct only for this user's own task, told by the task itself as it is
         // now (its principal's SID), whether or not it is still a startup entry. One that is gone
         // is said so here, by no route: neither needs_admin nor the administrator's evidence
-        // speaks for a task that is not there.
+        // speaks for a task that is not there. Only an elevated shell can tell: Windows may answer
+        // "not found" for a task hidden from the account too, so unelevated it is needs_admin.
         let own_task = match &r.ident {
             Ident::Task { path } if r.location == Location::LogonTask => {
-                if matches!(pc.task(path), Ok(None)) {
+                if elevated_shell && matches!(pc.task(path), Ok(None)) {
                     out.push(Done { why: Some("gone".into()), ..base });
                     continue;
                 }

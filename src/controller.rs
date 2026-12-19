@@ -400,6 +400,8 @@ struct Ctx {
     guid: String,
     session: String,
     now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// The window runs as administrator: its reads see every task.
+    elevated: bool,
 }
 
 impl Ctx {
@@ -507,7 +509,9 @@ impl Ctx {
     /// own: also while the list is empty (a scan is running) or after the task went away. So the
     /// task itself is asked, here on the worker: this user's own (`scan::own_task`, the list's
     /// rule) is undone directly, with no prompt for administrator rights, and one that is gone
-    /// is said so, nothing written, journaled or asked. Any other stays the helper's.
+    /// is said so, nothing written, journaled or asked. Any other stays the helper's. Only a
+    /// window run as administrator can tell a task is gone: Windows may answer "not found" for a
+    /// task hidden from the account too, so unelevated the helper's own read decides.
     fn task_undos_routed(&self, mut direct: Vec<Item>, admin: Vec<(Job, Vec<Item>)>, done: &mut Vec<Done>) -> (Vec<Item>, Vec<(Job, Vec<Item>)>) {
         let mut left: Vec<(Job, Vec<Item>)> = Vec::new();
         for (job, items) in admin {
@@ -523,7 +527,7 @@ impl Ctx {
                     _ => Err(String::new()),
                 };
                 match task {
-                    Ok(None) => done.push(Done { status: Some(Status::Refused(switch::UNDO_GONE.into())), item: it, live: None }),
+                    Ok(None) if self.elevated => done.push(Done { status: Some(Status::Refused(switch::UNDO_GONE.into())), item: it, live: None }),
                     Ok(Some(t)) if crate::autostart::taskxml::parse(&t.xml).is_ok_and(|d| scan::own_task(&d, &me)) => direct.push(it),
                     _ => theirs.push(it),
                 }
@@ -1815,7 +1819,7 @@ impl App {
 
     fn ctx(&self) -> Ctx {
         let st = self.st.borrow();
-        Ctx { pc: self.svc.pc.clone(), elevator: self.svc.elevator.clone(), journal: self.journal_store.clone(), guid: if st.guid.is_empty() { "unknown-pc".into() } else { st.guid.clone() }, session: self.session.clone(), now: self.svc.now.clone() }
+        Ctx { pc: self.svc.pc.clone(), elevator: self.svc.elevator.clone(), journal: self.journal_store.clone(), guid: if st.guid.is_empty() { "unknown-pc".into() } else { st.guid.clone() }, session: self.session.clone(), now: self.svc.now.clone(), elevated: self.svc.elevated }
     }
 
     fn run_batch(&self, direct: Vec<Item>, admin: Vec<(Job, Vec<Item>)>, from_queue: bool, words: &str) {
