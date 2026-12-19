@@ -15,7 +15,8 @@
 //! id) is chosen from the file as it is then. Lock held by another for the whole wait: nothing is
 //! written and the changes wait, as for a file that cannot be read now (`change_unless_busy`
 //! takes its change back instead). No lock can be made there (a read-only stick, a share): the
-//! window writes as it always did. A companion writes such a file only through
+//! window writes as it always did, except where the file's folder is a link, which is never
+//! written through (the changes wait in memory). A companion writes such a file only through
 //! `store_lock::update_locked`, never through this store.
 //!
 //! The app's `prefs` module is this one (one mechanism for every state file).
@@ -59,9 +60,9 @@ pub struct Store<T> {
     not_ours: Arc<AtomicBool>,
     /// `not_ours` was told (once, until a write goes through again).
     not_ours_told: Arc<AtomicBool>,
-    /// Never written (a portable copy whose data folder is a link): the changes wait in memory,
-    /// as on a read-only stick.
-    memory_only: bool,
+    /// Never written (a portable copy whose data folder is a link, or one found read-only at
+    /// start): the changes wait in memory.
+    memory_only: Arc<AtomicBool>,
 }
 
 impl<T> Clone for Store<T> {
@@ -80,7 +81,7 @@ impl<T> Clone for Store<T> {
             written: self.written.clone(),
             not_ours: self.not_ours.clone(),
             not_ours_told: self.not_ours_told.clone(),
-            memory_only: self.memory_only,
+            memory_only: self.memory_only.clone(),
         }
     }
 }
@@ -155,7 +156,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             written: Default::default(),
             not_ours: Default::default(),
             not_ours_told: Default::default(),
-            memory_only: false,
+            memory_only: Default::default(),
         }
     }
 
@@ -169,7 +170,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// (a portable copy whose data folder is a link): the changes wait in memory, as on a
     /// read-only stick.
     pub fn memory_only(self, yes: bool) -> Store<T> {
-        Store { memory_only: yes, ..self }
+        Store { memory_only: Arc::new(AtomicBool::new(yes)), ..self }
+    }
+
+    /// From now on this store (every clone of it) writes, renames and locks nothing, for as long
+    /// as the app runs: a portable copy found read-only at start says so once, and then makes no
+    /// file or folder there, moves no garbled file aside and leaves no temp file, even where
+    /// part of the stick would take a write.
+    pub fn keep_in_memory(&self) {
+        self.memory_only.store(true, Ordering::SeqCst);
     }
 
     pub fn path(&self) -> &Path {
@@ -354,7 +363,13 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// is Ok.
     fn write_changes(&self, wait: std::time::Duration) -> Result<(), crate::store_lock::Blocked> {
         let n = lock(&self.changes).len();
-        if n == 0 || self.memory_only {
+        if n == 0 || self.memory_only.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        // A file another program writes too is written only under its lock, and no lock is taken
+        // in a folder that is a link (it could lead anywhere): nothing is written through one
+        // without the lock either. The changes wait in memory.
+        if self.locked && self.path.parent().is_some_and(crate::portable::is_link) {
             return Ok(());
         }
         // The lock's folder is made when missing, but not a missing one above it: a fresh portable

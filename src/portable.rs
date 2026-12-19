@@ -168,7 +168,8 @@ pub fn setup(exe: Option<&Path>, installed: Paths, dev_home: Option<PathBuf>) ->
 }
 
 impl Setup {
-    /// A portable copy whose `VibeBoot-data` is a link: the window writes nothing through it.
+    /// A portable copy whose `VibeBoot-data`, or the `config` or `local` folder right under it,
+    /// is a link: the window writes nothing through it.
     pub fn data_is_link(&self) -> bool {
         self.portable.as_ref().is_some_and(|(data, _)| data_root_is_link(data))
     }
@@ -185,15 +186,22 @@ pub fn make_data_root(data: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Whether `data` (`<exe folder>\VibeBoot-data`) is a link (a junction or a symbolic link). The
-/// shared library takes no link from the data folder down, but this one sits above it, where the
-/// library goes through a junction to a local disk: so the window and the command line refuse
-/// such a link themselves, or anyone holding the stick could send their writes into another
-/// folder.
+/// Whether `data` (`<exe folder>\VibeBoot-data`), or the `config` or `local` folder right under
+/// it, is a link (a junction or a symbolic link). The shared library takes no link from the data
+/// folder down, but `VibeBoot-data` sits above it, where the library goes through a junction to a
+/// local disk, and the window's settings are written by path into `config`: so the window and
+/// the command line refuse a link at any of the three themselves, or anyone holding the stick
+/// could send their reads and writes into another folder.
 pub fn data_root_is_link(data: &Path) -> bool {
+    is_link(data) || is_link(&data.join("config")) || is_link(&data.join("local"))
+}
+
+/// Whether `path` itself is a link (a reparse point: a junction or a symbolic link), asked of
+/// the name without following it. One that is not there is no link.
+pub fn is_link(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(data).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
 }
 
 /// Whether the portable data folder can be written (a read-only stick cannot, and one that is a

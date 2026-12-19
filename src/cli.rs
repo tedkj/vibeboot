@@ -403,7 +403,8 @@ impl Services {
     /// A portable copy's `VibeBoot-data`, before a command writes into it: with `make`, made
     /// first, right before the first write (the shared library makes the data folders below it,
     /// but not this one; a failure to make it is left to the write that follows, which refuses in
-    /// its own words). One that is a link is refused: the library would go through it.
+    /// its own words). One that is a link, or has a link at `config` or `local` right under it, is
+    /// refused: the library would go through it.
     fn data_root(&self, make: bool) -> Result<(), Failure> {
         if let Some((data, _)) = &self.setup.portable {
             if make {
@@ -617,11 +618,11 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
         Line::Core => Outcome { result: None, error: None },
         // Each reads the window's files in VibeBoot's own data folder (seen.json, journal.json,
         // the plans): one that is not on this PC is refused before anything there is opened.
-        // A command that may write there (plan, apply, undo, list --mark-seen) refuses a portable
-        // copy's data folder that is a link before anything is read or written.
+        // Every one of them refuses a portable copy's data folder that is a link, or has a link
+        // right under it, before anything is read or written: a read through it would answer
+        // from another folder's files.
         l => {
-            let writes = matches!(&l, Line::Plan(_) | Line::Apply { .. } | Line::Undo { .. }) || matches!(&l, Line::List(a) if a.mark_seen);
-            match own_data_here(svc).and_then(|()| if writes { svc.data_root(false) } else { Ok(()) }) {
+            match own_data_here(svc).and_then(|()| svc.data_root(false)) {
                 Err(f) => Outcome::fail(f),
                 Ok(()) => match l {
                     Line::List(a) => list(&a, call, svc),

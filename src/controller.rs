@@ -957,7 +957,17 @@ impl App {
         let (journal, seen) = (self.journal_store.clone(), self.seen_store.clone());
         let portable = self.svc.setup.portable.clone();
         let writable = self.svc.writable.clone();
+        let prefs = self.store.clone();
         self.bg(move || {
+            // A portable copy that cannot write its data folder is read-only for as long as it
+            // runs: asked before anything below could write, and from then on the three state
+            // files stay in memory (no file made, none moved aside), as the window says.
+            let writable = portable.map(|(dir, _)| writable(&dir));
+            if writable == Some(false) {
+                prefs.keep_in_memory();
+                journal.keep_in_memory();
+                seen.keep_in_memory();
+            }
             let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
             let mut told = Vec::new();
             let j = journal.load();
@@ -996,7 +1006,6 @@ impl App {
             if settled > 0 {
                 told.push((format!("{settled} change{} left pending when VibeBoot last stopped {} checked and settled (see the Journal).", if settled == 1 { "" } else { "s" }, if settled == 1 { "was" } else { "were" }), ToastKind::Info));
             }
-            let writable = portable.map(|(dir, _)| writable(&dir));
             Msg::State { guid, journal: journal.current(), seen: sn, told, writable }
         });
     }
