@@ -437,13 +437,11 @@ pub fn folders() -> (Setup, Vec<PathBuf>) {
     let installed = crate::host::paths();
     let dev = dev_home.is_some();
     let setup = crate::portable::setup(exe.as_deref(), installed.clone(), dev_home);
-    let also = match (&setup.portable, exe.as_deref().and_then(Path::parent)) {
+    // Beside the exe where it really is, as `setup` judged it: never a folder named through a link.
+    let also = match (&setup.portable, crate::portable::folders_beside(exe.as_deref())) {
         _ if dev => Vec::new(),
         (Some(_), _) => vec![installed.config, installed.local_data],
-        (None, Some(dir)) => {
-            let beside = crate::portable::portable_paths(dir);
-            vec![beside.config, beside.local_data]
-        }
+        (None, Some(beside)) => vec![beside.config, beside.local_data],
         (None, None) => Vec::new(),
     };
     (setup, also)

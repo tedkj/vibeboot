@@ -74,6 +74,12 @@ pub fn portable_paths(exe_dir: &Path) -> Paths {
     Paths { config: data.join("config"), local_data: data.join("local") }
 }
 
+/// The portable folders beside `exe` where it really is (its final path, as `setup` judges it).
+/// None without an exe or a folder above it.
+pub fn folders_beside(exe: Option<&Path>) -> Option<Paths> {
+    final_path(exe?).parent().map(portable_paths)
+}
+
 /// The volume GUID name (`\\?\Volume{...}\`) of the volume `path` is on: its mount point
 /// (`GetVolumePathNameW`) asked for its name. None when either cannot be read.
 fn volume_name(path: &Path) -> Option<String> {
@@ -150,12 +156,15 @@ fn volume_of(exe: &Path) -> (u32, Option<u32>) {
 }
 
 /// Where the app keeps its things, decided at start. `dev_home` (dev-hooks builds only) wins over
-/// both modes.
+/// both modes. The exe is judged by its final path (`final_path`), whatever path it was started
+/// by: started through a link, a junction or a subst drive, the marker, the drive and the data
+/// folder are those of the folder the exe really is in, never the link's.
 pub fn setup(exe: Option<&Path>, installed: Paths, dev_home: Option<PathBuf>) -> Setup {
     if let Some(home) = dev_home {
         return Setup { paths: Paths { config: home.join("config"), local_data: home.join("local") }, portable: None };
     }
-    let Some(exe) = exe else { return Setup { paths: installed, portable: None } };
+    let Some(exe) = exe.map(final_path) else { return Setup { paths: installed, portable: None } };
+    let exe = exe.as_path();
     let Some(dir) = exe.parent() else { return Setup { paths: installed, portable: None } };
     let marker = has_marker(dir);
     // The PC's own disk is asked first: there the drive type and the bus are never looked at.
