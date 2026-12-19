@@ -657,13 +657,14 @@ impl App {
         let local = svc.setup.paths.local_data.clone();
         // A portable copy whose data folder is a link writes nothing through it.
         let link = svc.setup.data_is_link();
+        let portable = svc.setup.portable.is_some();
         let session = fresh_id((svc.now)());
         let app = Rc::new(App {
             ui: ui.as_weak(),
             // VibeBoot-cli.exe may write the journal too: every write under its lock.
-            journal_store: Store::new(local.join("journal.json")).locked().memory_only(link),
+            journal_store: Store::new(local.join("journal.json")).locked().refuse_link(portable).memory_only(link),
             // VibeBoot-cli.exe's `list --mark-seen` may record a look too: under the same lock.
-            seen_store: Store::new(local.join("seen.json")).locked().memory_only(link),
+            seen_store: Store::new(local.join("seen.json")).locked().refuse_link(portable).memory_only(link),
             session,
             svc,
             store,

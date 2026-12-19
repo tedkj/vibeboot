@@ -15,8 +15,8 @@
 //! id) is chosen from the file as it is then. Lock held by another for the whole wait: nothing is
 //! written and the changes wait, as for a file that cannot be read now (`change_unless_busy`
 //! takes its change back instead). No lock can be made there (a read-only stick, a share): the
-//! window writes as it always did, except where the file's folder is a link, which is never
-//! written through (the changes wait in memory). A companion writes such a file only through
+//! window writes as it always did, except where a portable copy's file folder is a link, which is
+//! never written through (the changes wait in memory). A companion writes such a file only through
 //! `store_lock::update_locked`, never through this store.
 //!
 //! The app's `prefs` module is this one (one mechanism for every state file).
@@ -63,6 +63,8 @@ pub struct Store<T> {
     /// Never written (a portable copy whose data folder is a link, or one found read-only at
     /// start): the changes wait in memory.
     memory_only: Arc<AtomicBool>,
+    /// `refuse_link`: a portable copy's file, never written through a folder that is a link.
+    refuse_link: bool,
 }
 
 impl<T> Clone for Store<T> {
@@ -82,6 +84,7 @@ impl<T> Clone for Store<T> {
             not_ours: self.not_ours.clone(),
             not_ours_told: self.not_ours_told.clone(),
             memory_only: self.memory_only.clone(),
+            refuse_link: self.refuse_link,
         }
     }
 }
@@ -157,6 +160,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             not_ours: Default::default(),
             not_ours_told: Default::default(),
             memory_only: Default::default(),
+            refuse_link: false,
         }
     }
 
@@ -171,6 +175,13 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     /// read-only stick.
     pub fn memory_only(self, yes: bool) -> Store<T> {
         Store { memory_only: Arc::new(AtomicBool::new(yes)), ..self }
+    }
+
+    /// With `yes` (a portable copy's file, in a folder anyone holding the stick can change), a
+    /// locked store never writes through a file folder that has become a link since start. An
+    /// installed copy's files are written by path, as always.
+    pub fn refuse_link(self, yes: bool) -> Store<T> {
+        Store { refuse_link: yes, ..self }
     }
 
     /// From now on this store (every clone of it) writes, renames and locks nothing, for as long
@@ -380,10 +391,10 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         if n == 0 || self.memory_only.load(Ordering::SeqCst) {
             return Ok(());
         }
-        // A file another program writes too is written only under its lock, and no lock is taken
-        // in a folder that is a link (it could lead anywhere): nothing is written through one
-        // without the lock either. The changes wait in memory.
-        if self.locked && self.path.parent().is_some_and(crate::portable::is_link) {
+        // A portable copy's file another program writes too is written only under its lock, and
+        // no lock is taken in a folder that is a link (it could lead anywhere): nothing is
+        // written through one without the lock either. The changes wait in memory.
+        if self.locked && self.refuse_link && self.path.parent().is_some_and(crate::portable::is_link) {
             return Ok(());
         }
         // The lock's folder is made when missing, but not a missing one above it: a fresh portable
