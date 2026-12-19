@@ -708,9 +708,6 @@ impl App {
         ui.set_about_line(s(format!("version {} · {bits} · {how}", crate::VERSION)));
         ui.set_full_tip(s("Read every scheduled task, the ones hidden from this account too (one Windows prompt for administrator rights)"));
         app.wire(ui);
-        if app.store.broken() {
-            app.toast("prefs.json could not be read: the settings are back to their defaults, and the old file will be kept as prefs.json.broken.", ToastKind::Error, None);
-        }
         ui.set_scanning(true);
         app.rebuild();
         app.load_state();
@@ -1019,6 +1016,10 @@ impl App {
             let mut told = Vec::new();
             // A store that writes nothing (read-only, or a link) moves no garbled file aside.
             let kept = |name: &str, store_writes: bool| if store_writes { format!("the old file will be kept as {name}.broken") } else { "the old file is left as it is".to_string() };
+            // Said here, once a portable copy knows whether it writes, not at the window's start.
+            if prefs.broken() {
+                told.push((format!("prefs.json could not be read: the settings are back to their defaults, and {}.", kept("prefs.json", !prefs.writes_nothing())), ToastKind::Error));
+            }
             let j = journal.load();
             if journal.broken() {
                 told.push((format!("journal.json could not be read: the journal starts empty here, and {}.", kept("journal.json", !journal.writes_nothing())), ToastKind::Error));
