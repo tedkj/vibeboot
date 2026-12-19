@@ -503,7 +503,10 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
     // uninstaller is all that's missing (the command line with it, when the list names one), the
     // exe alone is compared, and a match is fine; an exe that doesn't match is a danger as before.
     let loose = differ.is_empty() && (missing == [UNINSTALLER] || missing == [UNINSTALLER, CLI]);
-    if loose {
+    // A portable copy is the exe, and the command line when it was kept beside it: one carried
+    // without it is whole, and the exe alone is compared.
+    let alone = local.portable && differ.is_empty() && missing == [CLI];
+    if loose || alone {
         missing.clear();
     }
     if !differ.is_empty() || !missing.is_empty() {
@@ -539,6 +542,9 @@ pub fn files_row(running: &str, local: &Local, list: &List) -> Row {
         // A loose copy whose command line is beside it and listed: both were compared.
         [exe, _, cli] if loose && cli.hash != Hash::Missing => row(Dot::Ok, format!("{} and {} match release {running}. No uninstaller beside them, so only those two were compared.", exe.name, cli.name)),
         [exe, ..] if loose => row(Dot::Ok, format!("{} matches release {running}. No uninstaller beside it, so only the exe was compared.", exe.name)),
+        // A portable copy: the command line beside the exe was compared too, when it is there.
+        [exe, cli] if local.portable && cli.hash != Hash::Missing => row(Dot::Ok, format!("{} and {} match release {running}.", exe.name, cli.name)),
+        [exe, ..] if local.portable => row(Dot::Ok, format!("{} matches release {running}.", exe.name)),
         [exe, _] => row(Dot::Ok, format!("Both files match release {running} ({} and the uninstaller).", exe.name)),
         [exe, _, cli] => row(Dot::Ok, format!("All three files match release {running} ({}, the uninstaller and {}).", exe.name, cli.name)),
         _ => row(Dot::Ok, format!("Every file matches release {running}.")),
