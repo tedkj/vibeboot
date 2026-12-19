@@ -344,6 +344,17 @@ pub fn sound_record(r: &Record) -> bool {
     crate::autostart::entry_key(r.location, &r.ident) == r.key
 }
 
+/// Why a record cannot be undone, as history says it (None: it can): the journal's own rule, and
+/// `unsound` for a record that names one entry and changed another, which undo refuses and the
+/// window shows with no Undo. One rule for history's records, its batches and its count.
+pub fn why_not(j: &Journal, r: &Record) -> Option<&'static str> {
+    match j.can_undo(&r.id) {
+        Err(n) => Some(why_not_word(n)),
+        Ok(_) if !sound_record(r) => Some("unsound"),
+        Ok(_) => None,
+    }
+}
+
 /// The journal record a switch-on of `e` undoes (`basis: undo`, made as the Journal Undo is), or
 /// why there is none (then the switch-on is the window's plain switch): this PC's newest done record of the entry must be
 /// sound and name this very entry (its location and identity, not only its key), be VibeBoot's own
@@ -1616,7 +1627,7 @@ pub fn batches_json(mine: &[&Record], j: &Journal, svc: &Services) -> Vec<J> {
                 ("time", J::from(rs.first().and_then(|r| svc.iso(r.time)))),
                 ("records", J::from(rs.len())),
                 ("done", J::from(rs.iter().filter(|r| r.status == Status::Done).count())),
-                ("can_undo", J::from(rs.iter().filter(|r| j.can_undo(&r.id).is_ok()).count())),
+                ("can_undo", J::from(rs.iter().filter(|r| why_not(j, r).is_none()).count())),
             ])
         })
         .collect()

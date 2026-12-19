@@ -126,7 +126,7 @@ const RECORD_STATUS_VALUES: &[&str] = &["pending", "done", "failed", "refused"];
 const DATA_VALUES: &[&str] = &["on", "off", "unknown", "automatic", "automatic_delayed", "manual", "disabled", "boot", "system"];
 const WHY_VALUES: &[&str] = &["changed", "gone", "changed_elsewhere", "not_made", "not_read_in_time", "not_noted", "unreadable", "no_trigger", "driver", "windows_own", "signer_unknown", "off_only", "not_allowed", "did_not_read_back", "other"];
 const SETTLED_VALUES: &[&str] = &["made", "not_made", "gone", "changed_elsewhere", "other"];
-const WHY_NOT_VALUES: &[&str] = &["not_done", "already_undone", "is_an_undo", "undo_pending", "no_definition", "no_core", "old_definition", "off_only"];
+const WHY_NOT_VALUES: &[&str] = &["not_done", "already_undone", "is_an_undo", "undo_pending", "no_definition", "no_core", "old_definition", "off_only", "unsound"];
 
 // ---------- the command table (what the parser takes and help says) ----------
 
@@ -184,7 +184,7 @@ const HISTORY: Cmd = Cmd {
     purpose: "What VibeBoot switched on this PC before (the window's Journal, the command line's batches in it), newest first: each change, when, how it ended, and whether it can still be undone. Only reads; never settles, prunes or changes a record.",
     options: &[core::limit(1, HISTORY_MAX, HISTORY_LIMIT, "How many records are listed, newest first."), core::private("Also give the names of this PC's accounts and profile folders where an entry's name or key holds them.")],
     examples: &["history", "history --limit 10"],
-    result: "summary (counts only), found (false: there is no journal yet), usable (false: journal.json is there but could not be read or parsed; it is reported, never repaired: the window keeps it aside on its next save), records [ { id, batch (the window session or command-line batch that made it, as stored: the command line's start with cli-), by (of by_values: command_line, a batch of VibeBoot-cli.exe; window), time (local RFC 3339), name, key, key_masked, key_escaped, location, group, from, to (of data_values), status (of status_values), interrupted (true: pending, and the program that wrote it has ended, so it was cut short: the next apply, undo or plan, or the window, settles it by what is there), why (of why_values; null unless failed or refused), error_code (the Windows error number its reason gave, as 0x........; null), settled (how a change left pending was settled, of settled_values; null), undo_of (the id of the record it undid; null), undone (true: undone since), can_undo (true: an Undo can still put it back), why_not (of why_not_values; null when it can be undone), undo_needs_admin (true: its Undo needs administrator rights: undo does it from a shell started as administrator, the window after its prompt; null when that depends on the task being this user's own) } ], records_total, batches [ { id, by, time (its newest record's), records, done, can_undo (records undo can still take back) } ] (newest first), batches_total, more, interrupted (records cut short, as above), records_elsewhere (records of other PCs this copy was used on: counted, never listed), withheld [ of withheld_values ]. A record still pending is shown pending: history never settles one.",
+    result: "summary (counts only), found (false: there is no journal yet), usable (false: journal.json is there but could not be read or parsed; it is reported, never repaired: the window keeps it aside on its next save), records [ { id, batch (the window session or command-line batch that made it, as stored: the command line's start with cli-), by (of by_values: command_line, a batch of VibeBoot-cli.exe; window), time (local RFC 3339), name, key, key_masked, key_escaped, location, group, from, to (of data_values), status (of status_values), interrupted (true: pending, and the program that wrote it has ended, so it was cut short: the next apply, undo or plan, or the window, settles it by what is there), why (of why_values; null unless failed or refused), error_code (the Windows error number its reason gave, as 0x........; null), settled (how a change left pending was settled, of settled_values; null), undo_of (the id of the record it undid; null), undone (true: undone since), can_undo (true: an Undo can still put it back), why_not (of why_not_values; unsound: its key names one entry and what it changed is another, so neither undo nor the window takes it back; null when it can be undone), undo_needs_admin (true: its Undo needs administrator rights: undo does it from a shell started as administrator, the window after its prompt; null when that depends on the task being this user's own) } ], records_total, batches [ { id, by, time (its newest record's), records, done, can_undo (records undo can still take back) } ] (newest first), batches_total, more, interrupted (records cut short, as above), records_elsewhere (records of other PCs this copy was used on: counted, never listed), withheld [ of withheld_values ]. A record still pending is shown pending: history never settles one.",
     values: &[("status", RECORD_STATUS_VALUES), ("by", BY_VALUES), ("from", DATA_VALUES), ("to", DATA_VALUES), ("why", WHY_VALUES), ("settled", SETTLED_VALUES), ("why_not", WHY_NOT_VALUES), ("withheld", HISTORY_WITHHELD)],
     ..Cmd::EMPTY
 };
@@ -1353,7 +1353,7 @@ fn no_route_why(e: &Entry, f: &Facts, on: bool) -> &'static str {
 }
 
 /// One entry as `list` shows it, everything from outside masked and capped here.
-fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk: &Masker, svc: &Services, now_ft: u64, own_task: &dyn Fn(&Entry) -> bool) -> J {
+fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk: &Masker, svc: &Services, switch: J) -> J {
     let (key, key_masked, key_escaped) = mk.key(&e.key);
     let (command, command_cut) = mk.command(&e.raw);
     let expanded = if e.expanded == e.raw || e.expanded.trim().is_empty() { None } else { Some(mk.command(&e.expanded).0) };
@@ -1414,7 +1414,7 @@ fn entry_json(e: &Entry, f: &Facts, new: Option<bool>, index: Option<String>, mk
         "publisher" => publisher(f, mk),
         "flags" => obj! { "script" => e.script, "hidden" => e.hidden, "inline" => f.inline, "through" => e.through.is_some() },
         "through" => through,
-        "switch" => switch_json(e, f, now_ft, own_task),
+        "switch" => switch,
         "added" => added,
         "dates" => J::Arr(ds),
         "new" => new,
@@ -1525,7 +1525,8 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
         if a.group.is_some_and(|g| Group::of(e.location) != g) || (a.new && news[i] != Some(true)) || (a.recent && !groups::recent(e, now)) {
             continue;
         }
-        let row = entry_json(e, f, news[i], write::index_of(&order, &e.key), &mk, svc, now_ft, &|e| write::own_by_sid(&*pc, &e.ident, &account.sid));
+        let switch = switch_json(e, f, now_ft, &|e| write::own_by_sid(&*pc, &e.ident, &account.sid));
+        let row = entry_json(e, f, news[i], write::index_of(&order, &e.key), &mk, svc, switch);
         if let Some(n) = &needle {
             let shows = ["name", "publisher", "place", "key", "command", "expanded"].iter().any(|k| row.get(k).and_then(J::as_str).is_some_and(|v| v.to_lowercase().contains(n.as_str())));
             if !shows {
@@ -1684,10 +1685,8 @@ fn record_json(r: &Record, j: &Journal, mk: &Masker, svc: &Services) -> J {
     };
     let code = why.map(why_code);
     let error = why.and_then(error_code);
-    let (can_undo, why_not) = match j.can_undo(&r.id) {
-        Ok(_) => (true, None),
-        Err(n) => (false, Some(why_not_word(n))),
-    };
+    let why_not = write::why_not(j, r);
+    let can_undo = why_not.is_none();
     let needs_admin = match r.location {
         Location::RunUser | Location::StartupUser => Some(false),
         Location::LogonTask => None,
@@ -1733,7 +1732,7 @@ fn history(private: bool, call: &Call, svc: &Services) -> J {
     let mine = j.newest_first(&guid);
     let elsewhere = j.records.len() - mine.len();
     let pending = mine.iter().filter(|r| r.status == Status::Pending).count();
-    let undoable = mine.iter().filter(|r| j.can_undo(&r.id).is_ok()).count();
+    let undoable = mine.iter().filter(|r| write::why_not(&j, r).is_none()).count();
     let summary = if !usable {
         "The window's journal could not be read; it is left as it is.".to_string()
     } else if !found {
