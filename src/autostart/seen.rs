@@ -132,6 +132,8 @@ pub struct Baseline {
     pub answered: BTreeSet<String>,
     pub first: BTreeMap<String, i64>,
     pub read_since: BTreeMap<String, i64>,
+    /// The tasks the account's own view listed at a look that did not read every task.
+    pub in_view: BTreeSet<String>,
 }
 
 impl Baseline {
@@ -160,6 +162,15 @@ impl Baseline {
     /// (registration, task file) do.
     pub fn evidence_hidden(&self, key: &str, now: i64) -> Option<DateFact> {
         self.evidence_in(key, FULL_TASKS, now)
+    }
+
+    /// `evidence` for a look that read every task (a Full scan's, or any made as administrator):
+    /// a task the account's own view never listed is judged by `evidence_hidden`, also when an
+    /// earlier look that read every task gave it a first-seen date. A task known on a PC that no
+    /// such look ever read was in the view (an older file kept no view).
+    pub fn evidence_every_task(&self, key: &str, loc: Location, now: i64) -> Option<DateFact> {
+        let hidden = loc == Location::LogonTask && !self.in_view.contains(key) && (!self.first.contains_key(key) || self.answered.contains(FULL_TASKS));
+        if hidden { self.evidence_hidden(key, now) } else { self.evidence(key, loc, now) }
     }
 
     fn evidence_in(&self, key: &str, tag: &str, now: i64) -> Option<DateFact> {
@@ -192,6 +203,7 @@ impl Seen {
             answered: p.answered.iter().filter_map(|t| as_read(t, account)).collect(),
             first: there.into_iter().collect(),
             read_since: p.read_since.iter().filter_map(|(t, &r)| Some((as_read(t, account)?, r))).collect(),
+            in_view: p.in_view.iter().filter_map(|k| as_read(k, account)).collect(),
         }
     }
 

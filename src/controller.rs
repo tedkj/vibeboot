@@ -1140,7 +1140,14 @@ impl App {
             if st.scan.epoch != epoch {
                 return;
             }
-            if full {
+            if self.svc.elevated {
+                // A window run as administrator reads every task each time: a task the account's
+                // own view never listed is dated by the looks that read every task, as a Full
+                // scan's is.
+                for e in tp.part.entries.iter_mut().filter(|e| !e.anonymous()) {
+                    e.dates.extend(st.baseline.evidence_every_task(&e.key, e.location, now));
+                }
+            } else if full {
                 // A task this account's view did not have is one only Full scans read: the Full
                 // scans' reads say when it came, never "first seen today" for one
                 // that was there all along.

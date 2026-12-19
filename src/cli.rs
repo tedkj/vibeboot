@@ -1502,14 +1502,13 @@ fn list(a: &ListArgs, call: &Call, svc: &Services) -> Outcome<J> {
     let list_id = write::list_id(&guid, &account.sid, &order);
     let mut entries = sc.entries.clone();
     // What this PC's earlier looks say about when each entry came (the window's `seen_evidence`).
-    // An elevated shell reads every task, as the window's Full scan does: a task this PC's looks
-    // never had may be one this account's own view never shows, so only the looks that read every
-    // task say when it came, never "first seen now" for a task that was there all along.
+    // An elevated shell reads every task, as the window's Full scan does: a task this account's
+    // own view never listed may be one hidden from it, so only the looks that read every task say
+    // when it came, never "first seen now" for a task that was there all along.
     let every_task = svc.elevated == Some(true);
     if let Some(b) = &files.baseline {
         for e in entries.iter_mut().filter(|e| !e.anonymous()) {
-            let hidden = every_task && e.location == Location::LogonTask && b.first_seen(&e.key).is_none();
-            let d = if hidden { b.evidence_hidden(&e.key, now) } else { b.evidence(&e.key, e.location, now) };
+            let d = if every_task { b.evidence_every_task(&e.key, e.location, now) } else { b.evidence(&e.key, e.location, now) };
             if let Some(d) = d {
                 e.dates.push(d);
             }
