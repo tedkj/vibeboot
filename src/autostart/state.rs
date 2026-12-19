@@ -192,6 +192,12 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         self.memory_only.store(true, Ordering::SeqCst);
     }
 
+    /// It writes, renames and locks nothing (`memory_only`, `keep_in_memory`): a garbled file
+    /// is left as it is.
+    pub fn writes_nothing(&self) -> bool {
+        self.memory_only.load(Ordering::SeqCst)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }

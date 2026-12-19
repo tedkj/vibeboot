@@ -202,7 +202,13 @@ pub fn make_data_root(data: &Path) -> std::io::Result<()> {
 /// the command line refuse a link at any of the three themselves, or anyone holding the stick
 /// could send their reads and writes into another folder.
 pub fn data_root_is_link(data: &Path) -> bool {
-    is_link(data) || is_link(&data.join("config")) || is_link(&data.join("local"))
+    data_link(data).is_some()
+}
+
+/// Which of the three is the link, when one is (`data_root_is_link`): `VibeBoot-data` itself
+/// first, then `config`, then `local`.
+pub fn data_link(data: &Path) -> Option<PathBuf> {
+    [data.to_path_buf(), data.join("config"), data.join("local")].into_iter().find(|p| is_link(p))
 }
 
 /// Whether `path` itself is a link (a reparse point: a junction or a symbolic link), asked of

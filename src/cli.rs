@@ -410,8 +410,13 @@ impl Services {
             if make {
                 let _ = crate::portable::make_data_root(data);
             }
-            if crate::portable::data_root_is_link(data) {
-                return Err(Failure::refused("VibeBoot-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link").with_path(data));
+            // Named by the folder that is the link: VibeBoot-data, or its config or local folder.
+            if let Some(link) = crate::portable::data_link(data) {
+                let name = match link.strip_prefix(data).ok().and_then(|p| p.to_str()).filter(|p| !p.is_empty()) {
+                    Some(sub) => format!(r"VibeBoot-data\{sub}"),
+                    None => "VibeBoot-data".to_string(),
+                };
+                return Err(Failure::refused(format!("{name} beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(&link));
             }
         }
         Ok(())

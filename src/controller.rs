@@ -1013,15 +1013,17 @@ impl App {
             }
             let guid = pc.machine_guid().unwrap_or_else(|| "unknown-pc".into());
             let mut told = Vec::new();
+            // A store that writes nothing (read-only, or a link) moves no garbled file aside.
+            let kept = |name: &str, store_writes: bool| if store_writes { format!("the old file will be kept as {name}.broken") } else { "the old file is left as it is".to_string() };
             let j = journal.load();
             if journal.broken() {
-                told.push(("journal.json could not be read: the journal starts empty here, and the old file will be kept as journal.json.broken.".to_string(), ToastKind::Error));
+                told.push((format!("journal.json could not be read: the journal starts empty here, and {}.", kept("journal.json", !journal.writes_nothing())), ToastKind::Error));
             } else if journal.unreadable_now() {
                 told.push(("journal.json cannot be read right now: this session's changes are kept and saved once it can be.".to_string(), ToastKind::Error));
             }
             let sn = seen.load();
             if seen.broken() {
-                told.push(("seen.json could not be read: nothing is \"new\" this time, and the old file will be kept as seen.json.broken.".to_string(), ToastKind::Error));
+                told.push((format!("seen.json could not be read: nothing is \"new\" this time, and {}.", kept("seen.json", !seen.writes_nothing())), ToastKind::Error));
             }
             // A pending change from a crash: checked against the live data and settled, all in
             // one step (a journal of many records on files that do not answer costs the
