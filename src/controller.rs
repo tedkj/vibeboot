@@ -243,6 +243,10 @@ struct Scan {
     answered: HashSet<Location>,
     failed: Vec<(Location, String)>,
     tasks_total: usize,
+    /// This account's own view of the tasks (how many, and the logon tasks' keys), as the quick
+    /// read left it: what every Full scan of this scan is compared with, a second one too.
+    own_total: usize,
+    own_tasks: HashSet<String>,
     finished: Option<i64>,
     full: bool,
     seen_recorded: bool,
@@ -1152,9 +1156,8 @@ impl App {
                 // A task this account's view did not have is one only Full scans read: the Full
                 // scans' reads say when it came, never "first seen today" for one
                 // that was there all along.
-                let quick: HashSet<String> = st.scan.entries.iter().filter(|e| e.location == Location::LogonTask).map(|e| e.key.clone()).collect();
                 for e in tp.part.entries.iter_mut().filter(|e| !e.anonymous()) {
-                    let d = if quick.contains(&e.key) { st.baseline.evidence(&e.key, e.location, now) } else { st.baseline.evidence_hidden(&e.key, now) };
+                    let d = if st.scan.own_tasks.contains(&e.key) { st.baseline.evidence(&e.key, e.location, now) } else { st.baseline.evidence_hidden(&e.key, now) };
                     e.dates.extend(d);
                 }
             } else {
@@ -1162,7 +1165,6 @@ impl App {
             }
             if full {
                 // The full read replaces this account's view of the tasks.
-                let visible = st.scan.tasks_total;
                 let keep: Vec<bool> = st.scan.entries.iter().map(|e| e.location != Location::LogonTask).collect();
                 let entries = std::mem::take(&mut st.scan.entries);
                 let sign = std::mem::take(&mut st.scan.sign);
@@ -1173,10 +1175,13 @@ impl App {
                     }
                 }
                 st.scan.failed.retain(|(l, _)| *l != Location::LogonTask);
-                st.hidden_tasks = Some(tp.total.saturating_sub(visible));
+                st.hidden_tasks = Some(tp.total.saturating_sub(st.scan.own_total));
                 st.scan.full = true;
                 // The tasks only this read sees are recorded as seen too.
                 st.scan.seen_recorded = false;
+            } else {
+                st.scan.own_total = tp.total;
+                st.scan.own_tasks = tp.part.entries.iter().map(|e| e.key.clone()).collect();
             }
             st.scan.tasks_total = tp.total;
             let from = st.scan.entries.len();
