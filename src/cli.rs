@@ -1440,6 +1440,9 @@ fn source_json(loc: Location, sc: &Scanned) -> J {
     } else {
         match why {
             None if loc == Location::LogonTask && sc.tasks_unread > 0 => ("read_in_part", None, None),
+            // One list with the services, whose answer names what of it could not be read: a
+            // driver may be among them.
+            None if loc == Location::Driver && sc.failed.iter().any(|(l, _)| *l == Location::Service) => ("read_in_part", None, None),
             None => ("read", None, None),
             Some(w) => match crate::readonly::code_of(w) {
                 Some(c) => ("not_opened", Some(c), None),

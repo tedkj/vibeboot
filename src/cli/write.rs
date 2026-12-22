@@ -1586,14 +1586,14 @@ pub type Look = Result<(), &'static str>;
 /// `Seen::record`, or `record_full` when every task was read, as an elevated shell reads them):
 /// every entry found and the places that answered (those that failed left out), at `now` (unix
 /// seconds), by `account` (its SID: this user's own places are kept apart by account). A place
-/// with a row that could not be read was read only in part. Only for a listing that is complete
+/// may have been read only in part (`seen::in_part`). Only for a listing that is complete
 /// (`partial`: none); seen.json is written only under its lock across processes
 /// (`store_lock::update_locked`: read afresh, changed, written whole; the window's seen store
 /// takes the same lock), and a garbled one is refused, never repaired (`damaged`: the window
 /// keeps it aside on its next save).
 pub fn record_look(svc: &Services, guid: &str, account: &str, now: i64, entries: &[Entry], answered: &[Location], every_task: bool) -> Look {
     let keys: Vec<String> = entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect();
-    let in_part: Vec<Location> = answered.iter().copied().filter(|l| entries.iter().any(|e| e.location == *l && e.anonymous())).collect();
+    let in_part = crate::autostart::seen::in_part(answered, entries);
     let full = every_task && answered.contains(&Location::LogonTask);
     // A fresh portable copy has no VibeBoot-data yet: made first, so the lock can be taken.
     if svc.data_root(true).is_err() {

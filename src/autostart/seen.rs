@@ -8,7 +8,7 @@
 //! account's own places (its Run keys, its Startup folder, its view of the tasks) are kept apart
 //! by account: another account's look at the same PC says nothing about them. Pure.
 
-use super::{DateFact, DateKind, Hive, Location};
+use super::{DateFact, DateKind, Entry, Hive, Location};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,6 +77,14 @@ fn as_read(stored: &str, account: &str) -> Option<String> {
         None => tag,
     };
     Some(rest.map_or_else(|| tag.to_string(), |r| format!("{tag}|{r}")))
+}
+
+/// The places among `answered` that were read only in part: one with a row that could not be read
+/// (a walk cut short ends in one too), and the drivers when the services' answer is missing: they
+/// are one list, and what of it could not be read is said of the services alone.
+pub fn in_part(answered: &[Location], entries: &[Entry]) -> Vec<Location> {
+    let cut = |l: Location| (l == Location::Driver && !answered.contains(&Location::Service)) || entries.iter().any(|e| e.location == l && e.anonymous());
+    answered.iter().copied().filter(|l| cut(*l)).collect()
 }
 
 impl PcSeen {

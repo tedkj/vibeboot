@@ -1330,8 +1330,7 @@ impl App {
             let answered: Vec<Location> = st.scan.answered.iter().copied().filter(|l| !failed.contains(l)).collect();
             // A window started as administrator reads every task, as a Full scan does.
             let full = (st.scan.full || self.svc.elevated) && answered.contains(&Location::LogonTask);
-            // A place with a row that could not be read (a walk cut short ends in one too).
-            let in_part: Vec<Location> = answered.iter().copied().filter(|l| st.scan.entries.iter().any(|e| e.location == *l && e.anonymous())).collect();
+            let in_part = crate::autostart::seen::in_part(&answered, &st.scan.entries);
             (st.guid.clone(), st.scan.finished.unwrap_or(0), st.scan.entries.iter().filter(|e| !e.anonymous()).map(|e| e.key.clone()).collect::<Vec<_>>(), answered, in_part, full)
         };
         let seen = self.seen_store.clone();
