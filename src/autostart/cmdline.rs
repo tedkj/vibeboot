@@ -544,7 +544,14 @@ fn analyze_at(prog: &Path, args: &str, sys_dirs: &[PathBuf], exists: &dyn Fn(&Pa
                         return c;
                     }
                     let inner = analyze_at(&locate(first, sys_dirs, exists), &rest[1..].iter().map(|s| quote(s)).collect::<Vec<_>>().join(" "), sys_dirs, exists, depth + 1);
-                    if ext(first).is_some() || has_dir(first) {
+                    // With a second command after the first (`a.exe & b`), no one file is what
+                    // runs: the target stays cmd.exe, and any part may be the hidden one.
+                    if let Some(line) = chained(after_words(args, i + 1)) {
+                        c.hidden = line.split(['&', '|']).any(|part| {
+                            let argv = split_args(part);
+                            argv.split_first().is_some_and(|(p, rest)| analyze_at(Path::new(p), &rest.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" "), &[], &|_| false, depth + 1).hidden)
+                        });
+                    } else if ext(first).is_some() || has_dir(first) {
                         c.target = inner.target;
                     }
                     c.hidden |= inner.hidden;
@@ -589,6 +596,33 @@ fn analyze_at(prog: &Path, args: &str, sys_dirs: &[PathBuf], exists: &dyn Fn(&Pa
         _ => {}
     }
     c
+}
+
+/// `args` after its first `n` words.
+fn after_words(args: &str, n: usize) -> &str {
+    (0..n).fold(args.trim_start(), |rest, _| rest.find(char::is_whitespace).map_or("", |i| rest[i..].trim_start()))
+}
+
+/// What `cmd /c` runs, when that is more than one command: `line` as cmd reads it (a quote it
+/// starts with goes, and the last one with it) when it holds an `&` or `|` outside quotes. Not one
+/// after a caret, nor the `&` of a redirection (`2>&1`).
+fn chained(line: &str) -> Option<String> {
+    let line = match line.strip_prefix('"') {
+        Some(r) => r.rfind('"').map_or_else(|| r.to_string(), |i| format!("{}{}", &r[..i], &r[i + 1..])),
+        None => line.to_string(),
+    };
+    let (mut quoted, mut last) = (false, ' ');
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '^' if !quoted => _ = chars.next(),
+            '&' | '|' if !quoted && !matches!(last, '>' | '<') => return Some(line),
+            _ => {}
+        }
+        last = ch;
+    }
+    None
 }
 
 /// An argument quoted back for `split_args` when it holds a space.
