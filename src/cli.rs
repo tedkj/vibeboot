@@ -907,6 +907,7 @@ fn note_codes(text: &str) -> Vec<&'static str> {
         ("held up by other programs", "held"),
         ("a task folder", "task_unreadable"),
         ("could not be read", "unreadable"),
+        ("the rest were not read", "unreadable"),
     ];
     let mut out: Vec<&'static str> = Vec::new();
     for piece in text.split("; ").map(str::trim).filter(|p| !p.is_empty()) {

@@ -22,6 +22,11 @@ pub const REG_EXPAND_SZ: u32 = 2;
 /// The most bytes of one value read (a Run value is a command line).
 pub const MAX_VALUE: usize = 1 << 20;
 
+/// The most values of one key, and files of one startup folder, that are read. One more than that
+/// ends the list with a row saying the rest were not read (never silent).
+pub const MAX_VALUES: usize = 10_000;
+pub const MAX_FILES: usize = 5_000;
+
 /// "value too large to read: 2 MB" for a value of `bytes`.
 pub fn too_large(bytes: usize) -> String {
     format!("value too large to read: {} MB", (bytes + (1 << 19)) >> 20)

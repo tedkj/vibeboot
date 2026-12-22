@@ -751,7 +751,7 @@ impl Pc for SystemPc {
         // Value by value: first its name, type and size (no data), then its data. A value too
         // large or unreadable is listed with its problem; it never hides the others. Only a key
         // whose values cannot be listed at all fails as a whole.
-        for i in 0..=10_000u32 {
+        for i in 0..=super::pc::MAX_VALUES as u32 {
             let mut nlen = name.len() as u32;
             let mut kind = 0u32;
             let mut size = 0u32;
@@ -761,6 +761,11 @@ impl Pc for SystemPc {
                 ERROR_SUCCESS => {}
                 ERROR_NO_MORE_ITEMS => return Ok(Some(out)),
                 e => return Err(text::os_words(e)),
+            }
+            if i as usize == super::pc::MAX_VALUES {
+                let why = format!("more than {i} values: the rest were not read");
+                out.values.push(RegVal { name: "More values than VibeBoot reads".encode_utf16().collect(), kind: REG_SZ, data: Vec::new(), problem: Some(why) });
+                break;
             }
             out.values.push(value_at(&k, i, name[..nlen as usize].to_vec(), kind, size as usize));
         }
@@ -826,7 +831,8 @@ impl Pc for SystemPc {
                 Err(e) => return Err(text::clean(&e.to_string())),
             };
             let mut out = Vec::new();
-            for e in rd.take(5_000) {
+            // One more than the scan takes, so it can say that there are more (`folders::scan`).
+            for e in rd.take(super::pc::MAX_FILES + 1) {
                 let e = e.map_err(|e| text::clean(&e.to_string()))?;
                 let m = e.metadata().ok();
                 out.push(DirItem {

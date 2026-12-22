@@ -3,7 +3,7 @@
 //! read through `IShellLinkW` (never resolved); other files (`.bat`, `.vbs`, `.url`, `.exe`) are
 //! their own target. The switch is StartupApproved\StartupFolder, the value named as the file.
 
-use super::pc::{DirItem, Pc};
+use super::pc::{DirItem, MAX_FILES, Pc, REG_SZ, RegVal};
 use super::run::{Approved, approved_values, fold, switch_read, target_facts};
 use super::{DateFact, DateKind, Entry, FileState, Ident, Location, Switch, cmdline, dates, def, entry_key, text};
 use std::path::Path;
@@ -154,7 +154,7 @@ pub fn scan(pc: &dyn Pc, loc: Location) -> Result<Vec<Entry>, String> {
     let approved = approved_values(pc, loc).ok();
     let empty = std::collections::HashMap::new();
     let mut out = Vec::new();
-    for item in &items {
+    for item in items.iter().take(MAX_FILES) {
         if let Some(mut e) = entry(pc, loc, &folder, item, approved.as_ref().unwrap_or(&empty)) {
             if approved.is_none() {
                 e.switch = Switch::Unknown("Windows' switch for it could not be read".into());
@@ -162,6 +162,14 @@ pub fn scan(pc: &dyn Pc, loc: Location) -> Result<Vec<Entry>, String> {
             }
             out.push(e);
         }
+    }
+    if items.len() > MAX_FILES {
+        let v = RegVal { name: "More files than VibeBoot reads".encode_utf16().collect(), kind: REG_SZ, data: Vec::new(), problem: None };
+        let mut e = super::run::unread_value(loc, &v, &format!("more than {MAX_FILES} files and folders: the rest were not read"), None);
+        e.ident = Ident::File { name: v.name, path: folder.clone() };
+        e.place = folder.to_string_lossy().into_owned();
+        e.switch = Switch::Unknown("these files were not read, so VibeBoot cannot tell what they run: left alone".into());
+        out.push(e);
     }
     Ok(out)
 }

@@ -178,7 +178,7 @@ pub fn entry(pc: &dyn Pc, loc: Location, v: &RegVal, key_time: Option<u64>, appr
 
 /// A value whose data could not be read (too large, denied): its own entry, flagged, never
 /// toggled (what it runs cannot be told); the others in its key are listed as ever.
-fn unread_value(loc: Location, v: &RegVal, why: &str, key_time: Option<u64>) -> Entry {
+pub(super) fn unread_value(loc: Location, v: &RegVal, why: &str, key_time: Option<u64>) -> Entry {
     let (hive, path) = loc.reg().unwrap_or((super::Hive::User, ""));
     let ident = Ident::Value { name: v.name.clone() };
     let text_kind = v.kind == super::pc::REG_SZ || v.kind == super::pc::REG_EXPAND_SZ;

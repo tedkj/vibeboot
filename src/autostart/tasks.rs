@@ -300,7 +300,11 @@ pub mod sys {
     }
 
     fn walk(f: &Obj, depth: usize, out: &mut Vec<TaskRaw>, errors: &mut Vec<String>, stopped: &mut bool) {
-        if depth > MAX_DEPTH || *stopped {
+        if *stopped {
+            return;
+        }
+        if depth > MAX_DEPTH {
+            errors.push(format!("a task folder is nested more than {MAX_DEPTH} deep: what is in it was not read"));
             return;
         }
         let mut tasks: *mut c_void = std::ptr::null_mut();
