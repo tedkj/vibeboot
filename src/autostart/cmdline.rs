@@ -13,7 +13,8 @@
 //!   file when an argument names one. `-EncodedCommand` (and its short forms) or a hidden window
 //!   flag it "hidden command".
 //! - A launcher or interpreter is one only in Windows' or Microsoft's own folders
-//!   (`by_its_folder`): a program of that name elsewhere is the target itself.
+//!   (`by_its_folder`): a program of that name elsewhere is the target itself. PowerShell 7 comes
+//!   in other folders too (the Store, a zip), so the script file handed to a `pwsh` stays the target.
 //! - An argument naming a file or URL outside Windows' own folders (`foreign`) is what the
 //!   program runs too: "runs C:\Users\x\evil.exe through rundll32.exe" (`through`), so a
 //!   Microsoft signature on the program says nothing about the entry.
@@ -201,10 +202,18 @@ impl Owned {
 
 /// A command whose launcher is judged by where it lies too: a program in some other folder that
 /// is only called rundll32.exe or cmd.exe is what runs, whatever Windows file it is handed, so it
-/// is the target itself and its own signature counts.
-pub fn by_its_folder(mut c: Command, owned: &Owned) -> Command {
-    if c.program.as_ref().is_some_and(|p| !owned.launcher(p)) {
-        c.target = c.program.clone();
+/// is the target itself and its own signature counts. A script file from outside Windows' own
+/// folders stays the target of a pwsh.exe anywhere (the Store, winget or a zip puts the real one in
+/// other folders); any other program handed such a file runs no command written into the entry.
+/// Both only with `through` to say so: such an entry never reads as Microsoft's.
+pub fn by_its_folder(mut c: Command, owned: &Owned, sys_dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool) -> Command {
+    if let Some(prog) = c.program.clone().filter(|p| !owned.launcher(p)) {
+        let script = c.target.as_ref().is_some_and(|t| *t != prog && !owned.contains(&t.to_string_lossy())) && through(&c, owned, sys_dirs, exists).is_some();
+        if script && stem(&prog) == "pwsh" {
+            return c;
+        }
+        c.script &= !script;
+        c.target = Some(prog);
     }
     c
 }

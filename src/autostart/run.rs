@@ -68,7 +68,7 @@ pub fn through_of(pc: &dyn Pc, c: &cmdline::Command) -> Option<String> {
 
 /// A command as resolved, its launcher judged by where it lies too (`cmdline::by_its_folder`).
 pub fn by_its_folder(pc: &dyn Pc, c: cmdline::Command) -> cmdline::Command {
-    cmdline::by_its_folder(c, &cmdline::Owned::from_env(&|n| pc.env(n)))
+    cmdline::by_its_folder(c, &cmdline::Owned::from_env(&|n| pc.env(n)), &pc.sys_dirs(), &|p| pc.exists(p))
 }
 
 /// An entry's reading with what its command could not establish (`cmdline::Command::unknown`)
