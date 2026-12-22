@@ -170,7 +170,7 @@ pub fn task_snapshot(pc: &dyn Pc, t: &TaskRaw) -> Option<(Entry, Result<super::d
                 if e.target.is_none() && e.raw.is_empty() {
                     e.raw = raw.clone();
                     e.expanded = cmdline::expand(&raw, &|n| pc.env(n));
-                    let c = cmdline::resolve(&e.expanded, &pc.sys_dirs(), &|p| pc.exists(p));
+                    let c = run::by_its_folder(pc, cmdline::resolve(&e.expanded, &pc.sys_dirs(), &|p| pc.exists(p)));
                     e.through = run::through_of(pc, &c);
                     e.target = c.target;
                     e.script = c.script;

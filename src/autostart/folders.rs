@@ -86,7 +86,7 @@ pub fn entry(pc: &dyn Pc, loc: Location, folder: &Path, item: &DirItem, approved
                     let prog = cmdline::expand(&l.path, &|n| pc.env(n));
                     let args = cmdline::expand(&l.args, &|n| pc.env(n));
                     e.expanded = if args.is_empty() { format!("\"{prog}\"") } else { format!("\"{prog}\" {args}") };
-                    let c = cmdline::analyze(Path::new(prog.trim()), &args, &pc.sys_dirs(), &|p| pc.exists(p));
+                    let c = super::run::by_its_folder(pc, cmdline::analyze(Path::new(prog.trim()), &args, &pc.sys_dirs(), &|p| pc.exists(p)));
                     // What its command could not establish switches it off only.
                     fresh = fresh.map(|f| super::run::with_unknown(f, c.unknown));
                     e.through = super::run::through_of(pc, &c);

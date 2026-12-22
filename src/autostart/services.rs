@@ -80,10 +80,11 @@ pub fn target(pc: &dyn Pc, s: &Service) -> Option<Target> {
         expanded = rest.to_string();
     }
     let sys = pc.sys_dirs();
-    let cmd = cmdline::resolve(&expanded, &sys, &|p| pc.exists(p));
+    let cmd = super::run::by_its_folder(pc, cmdline::resolve(&expanded, &sys, &|p| pc.exists(p)));
     let through = super::run::through_of(pc, &cmd);
     let mut t = Target { expanded, target: cmd.target.clone(), note: cmd.note.map(str::to_string), through, cmd };
-    if hosted(&t) {
+    // Only Windows' own svchost hosts a DLL: a program of that name elsewhere runs itself.
+    if hosted(&t) && t.cmd.program.as_ref().is_some_and(|p| cmdline::Owned::from_env(&|v| pc.env(v)).launcher(p)) {
         match service_dll(pc, &s.name) {
             Some(dll) => t.target = Some(dll),
             None => t.note = Some("hosted by svchost, but its settings name no ServiceDll".into()),
@@ -92,7 +93,9 @@ pub fn target(pc: &dyn Pc, s: &Service) -> Option<Target> {
     Some(t)
 }
 
-/// Its program is svchost: what runs is its `ServiceDll`.
+/// Its program is named svchost, so its `ServiceDll` is part of its definition (`def::service`):
+/// by the name alone, as every record made so far was, so the Undo of one still finds its service
+/// unchanged. Whether the DLL is what runs is `target`'s to say.
 pub fn hosted(t: &Target) -> bool {
     t.cmd.program.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("svchost.exe") || n.to_string_lossy().eq_ignore_ascii_case("svchost"))
 }

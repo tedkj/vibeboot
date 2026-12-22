@@ -66,6 +66,11 @@ pub fn through_of(pc: &dyn Pc, c: &cmdline::Command) -> Option<String> {
     cmdline::through(c, &cmdline::Owned::from_env(&|n| pc.env(n)), &pc.sys_dirs(), &|p| pc.exists(p))
 }
 
+/// A command as resolved, its launcher judged by where it lies too (`cmdline::by_its_folder`).
+pub fn by_its_folder(pc: &dyn Pc, c: cmdline::Command) -> cmdline::Command {
+    cmdline::by_its_folder(c, &cmdline::Owned::from_env(&|n| pc.env(n)))
+}
+
 /// An entry's reading with what its command could not establish (`cmdline::Command::unknown`)
 /// as one more gap, as `def`'s own gaps are (the one rule): it then
 /// switches off only, bound to which entry it is (`core`).
@@ -110,7 +115,7 @@ pub fn entry(pc: &dyn Pc, loc: Location, v: &RegVal, key_time: Option<u64>, appr
     };
     let raw = v.text()?;
     let expanded = cmdline::expand(&raw, &|n| pc.env(n));
-    let cmd = cmdline::resolve(&expanded, &pc.sys_dirs(), &|p| pc.exists(p));
+    let cmd = by_its_folder(pc, cmdline::resolve(&expanded, &pc.sys_dirs(), &|p| pc.exists(p)));
     let ident = Ident::Value { name: v.name.clone() };
     let (switch, data) = match switch_read(loc, approved.get(&fold(&v.name))) {
         // Windows' by-name calls cannot reach a name holding a NUL (Explorer's own StartupApproved

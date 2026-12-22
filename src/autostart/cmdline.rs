@@ -12,6 +12,8 @@
 //!   `conhost --headless`) mark the entry "runs a script or command"; the target is the script
 //!   file when an argument names one. `-EncodedCommand` (and its short forms) or a hidden window
 //!   flag it "hidden command".
+//! - A launcher or interpreter is one only in Windows' or Microsoft's own folders
+//!   (`by_its_folder`): a program of that name elsewhere is the target itself.
 //! - An argument naming a file or URL outside Windows' own folders (`foreign`) is what the
 //!   program runs too: "runs C:\Users\x\evil.exe through rundll32.exe" (`through`), so a
 //!   Microsoft signature on the program says nothing about the entry.
@@ -147,6 +149,9 @@ const WRITABLE_UNDER_WINDOWS: [&str; 15] = [
 pub struct Owned {
     windows: Option<String>,
     prefixes: Vec<String>,
+    /// PowerShell 7's own folder under each Program Files folder: its pwsh is a launcher as
+    /// Windows' own are (`launcher`); a file there handed to a program is from outside all the same.
+    shells: Vec<String>,
 }
 
 impl Owned {
@@ -154,6 +159,7 @@ impl Owned {
         let norm = |s: String| s.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase();
         let windows = env("SystemRoot").or_else(|| env("windir")).map(norm).filter(|w| w.len() >= 3);
         let mut prefixes = Vec::new();
+        let mut shells = Vec::new();
         for v in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
             if let Some(pf) = env(v).map(norm).filter(|p| p.len() >= 3) {
                 for p in [format!(r"{pf}\microsoft"), format!(r"{pf}\windows"), format!(r"{pf}\common files\microsoft shared\")] {
@@ -161,12 +167,13 @@ impl Owned {
                         prefixes.push(p);
                     }
                 }
+                shells.push(format!(r"{pf}\powershell\"));
             }
         }
         if let Some(pd) = env("ProgramData").map(norm).filter(|p| p.len() >= 3) {
             prefixes.push(format!(r"{pd}\microsoft\windows defender\"));
         }
-        Owned { windows, prefixes }
+        Owned { windows, prefixes, shells }
     }
 
     /// Whether a full path lies in one of the folders (no `..` part, no stream name).
@@ -183,6 +190,23 @@ impl Owned {
         }
         self.prefixes.iter().any(|x| p.starts_with(x.as_str()))
     }
+
+    /// Whether a program named as a launcher (rundll32, cmd, svchost...) is the one it is named
+    /// as: in Windows' or Microsoft's own folders, or a bare name (Windows looks for it itself).
+    pub fn launcher(&self, prog: &Path) -> bool {
+        let p = prog.to_string_lossy();
+        !has_dir(&p) || self.contains(&p) || Owned { prefixes: self.shells.clone(), ..Owned::default() }.contains(&p)
+    }
+}
+
+/// A command whose launcher is judged by where it lies too: a program in some other folder that
+/// is only called rundll32.exe or cmd.exe is what runs, whatever Windows file it is handed, so it
+/// is the target itself and its own signature counts.
+pub fn by_its_folder(mut c: Command, owned: &Owned) -> Command {
+    if c.program.as_ref().is_some_and(|p| !owned.launcher(p)) {
+        c.target = c.program.clone();
+    }
+    c
 }
 
 /// Extensions of files a program runs or loads: a bare name with one names a file.
