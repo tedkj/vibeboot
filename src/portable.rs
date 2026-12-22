@@ -211,12 +211,12 @@ pub fn data_link(data: &Path) -> Option<PathBuf> {
     [data.to_path_buf(), data.join("config"), data.join("local")].into_iter().find(|p| is_link(p))
 }
 
-/// Whether `path` itself is a link (a reparse point: a junction or a symbolic link), asked of
-/// the name without following it. One that is not there is no link.
+/// Whether `path` itself is a link (a junction or a symbolic link), asked of the name without
+/// following it. A folder with a reparse tag that leads nowhere else (OneDrive marks its folders
+/// so) is a plain folder: `is_symlink` is true only for the tags that name another place. One that
+/// is not there is no link.
 pub fn is_link(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
 /// Whether the portable data folder can be written (a read-only stick cannot, and one that is a
