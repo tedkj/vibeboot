@@ -468,10 +468,11 @@ impl Ctx {
             r.settled = Some(note.replace("at start", "after the helper ended"));
         }
         // A helper can stop between the start type and delayed-start writes.
-        if let Ok((data @ Data::ServiceStart { .. }, true)) = live
-            && data != r.old && data != r.new
-        {
-            r.status = Status::Failed(format!("the service change was incomplete and it is now {}", data.words()));
+        if let Ok((data @ Data::ServiceStart { .. }, true)) = live && data != r.new {
+            if data != r.old {
+                r.status = Status::Failed(format!("the service change was incomplete and it is now {}", data.words()));
+            }
+            // Keep a confirmed old setting distinct from an unreadable one.
             return Some(data);
         }
         None
@@ -1886,6 +1887,7 @@ impl App {
     /// the journal view is read again, and anything not done is said.
     fn changed(&self, done: Vec<Done>, errors: Vec<String>, declined: bool, from_queue: bool) {
         let mut not_done: Vec<String> = Vec::new();
+        let mut unknown_service = false;
         {
             let mut st = self.st.borrow_mut();
             for d in &done {
@@ -1893,6 +1895,15 @@ impl App {
                     None => {} // never tried: a queued change stays queued
                     Some(status) => {
                         st.queue.remove(&d.item.key);
+                        // The helper may have changed the start type before the read back failed.
+                        if d.item.req.location == Location::Service && d.live.is_none() && matches!(status, Status::Pending | Status::Failed(_)) {
+                            unknown_service = true;
+                            if let Some(e) = st.scan.entries.iter_mut().find(|e| e.key == d.item.key && e.data.as_ref() == Some(&d.item.req.old)) {
+                                e.switch = Switch::Unknown("The start type could not be confirmed. Scan again.".into());
+                                e.data = None;
+                                e.service = None;
+                            }
+                        }
                         if *status == Status::Done {
                             if let Some(i) = st.scan.entries.iter().position(|e| e.key == d.item.key) {
                                 let e = &mut st.scan.entries[i];
@@ -1945,7 +1956,9 @@ impl App {
         if !not_done.is_empty() {
             let tried = done.iter().filter(|d| d.status.is_some()).count();
             let incomplete = done.iter().any(|d| d.live.as_ref().is_some_and(|live| matches!(live, Data::ServiceStart { .. }) && *live != d.item.req.old));
-            let head = if incomplete {
+            let head = if unknown_service {
+                "The service start type could not be confirmed".to_string()
+            } else if incomplete {
                 "The service change did not finish".to_string()
             } else if tried == 1 {
                 "The change was not made".to_string()
