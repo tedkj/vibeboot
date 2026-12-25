@@ -1185,9 +1185,22 @@ struct Done {
     from: Option<&'static str>,
     to: Option<&'static str>,
     done: bool,
+    observed: Option<&'static str>,
     why: Option<String>,
     record: Option<String>,
     of: Option<String>,
+}
+
+/// The start type may already have changed when setting delayed start failed.
+/// A refusal never reached the write, so only check attempted changes.
+fn incomplete_service(pc: &dyn Pc, rec: &Record, outcome: &switch::Outcome) -> Option<&'static str> {
+    if rec.location != Location::Service || !matches!(outcome, switch::Outcome::Failed(_)) {
+        return None;
+    }
+    match switch::read(pc, rec.location, &rec.ident) {
+        Ok((data, true)) => (data != rec.old).then(|| data_word(&data)),
+        _ => Some("unknown"),
+    }
 }
 
 fn done_json(d: &Done, mk: &Masker, undo: bool) -> J {
@@ -1196,6 +1209,9 @@ fn done_json(d: &Done, mk: &Masker, undo: bool) -> J {
         v.push(("record", J::from(d.of.clone())));
     }
     v.extend(item_head(mk, d.key.as_deref(), &d.name, d.location));
+    if let Some(observed) = d.observed {
+        v.push(("observed", J::from(observed)));
+    }
     v.extend([("from", J::from(d.from)), ("to", J::from(d.to)), ("result", J::from(if d.done { "done" } else if d.change { "not_done" } else { "unchanged" })), ("why", J::from(d.why.clone())), (if undo { "undo_record" } else { "record" }, J::from(d.record.clone()))]);
     obj(v)
 }
@@ -1211,7 +1227,9 @@ fn finish(what: &str, rows: &[Done], outcomes_written: bool) -> (String, Option<
     let done = changes.iter().filter(|d| d.done).count();
     let not = changes.len() - done;
     let same = rows.len() - changes.len();
+    let incomplete = changes.iter().any(|d| d.observed.is_some());
     let mut s = match (done, not) {
+        (d, n) if incomplete => format!("{} {verb} in full. {} incomplete. See items for the service settings read back.", n_entries(d), n_entries(n)),
         (0, 0) => format!("Nothing was {verb}: no row was a change to make (see items)."),
         (d, 0) => format!("{} {verb}.", n_entries(d)),
         (0, n) => format!("Nothing was {verb}: {} not done (see items).", n_entries(n)),
@@ -1226,6 +1244,7 @@ fn finish(what: &str, rows: &[Done], outcomes_written: bool) -> (String, Option<
     }
     let judged: Vec<&Done> = if changes.is_empty() { rows.iter().collect() } else { changes.clone() };
     let err = match (done, not) {
+        _ if incomplete => Some(Failure::new("partial", "A service change did not finish. See items for its current setting.")),
         (d, 0) if d > 0 => None,
         (d, _) if d > 0 => Some(Failure::new("partial", "Some changes were made and some were not (see items).")),
         _ => {
@@ -1342,6 +1361,7 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
             from: None,
             to: None,
             done: false,
+            observed: None,
             why: row.why.clone(),
             record: None,
             of: None,
@@ -1408,6 +1428,7 @@ pub fn apply_cmd(id: &str, private: bool, svc: &Services) -> Outcome<J> {
             let d = &mut out[slot[k]];
             d.record = Some(rec.id.clone());
             d.done = o == switch::Outcome::Done;
+            d.observed = incomplete_service(&*direct, rec, &o);
             d.why = match &o {
                 switch::Outcome::Done => None,
                 switch::Outcome::Refused(w) | switch::Outcome::Failed(w) => Some(why_code(w).to_string()),
@@ -1472,7 +1493,7 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
     let mut out: Vec<Done> = Vec::new();
     let mut go: Vec<(usize, Request, Fresh, &Record, Option<Job>)> = Vec::new();
     for r in &todo {
-        let base = Done { change: true, key: Some(r.key.clone()), name: r.name.clone(), location: Some(r.location), from: Some(data_word(&r.new)), to: Some(data_word(&r.old)), done: false, why: None, record: None, of: Some(r.id.clone()) };
+        let base = Done { change: true, key: Some(r.key.clone()), name: r.name.clone(), location: Some(r.location), from: Some(data_word(&r.new)), to: Some(data_word(&r.old)), done: false, observed: None, why: None, record: None, of: Some(r.id.clone()) };
         // A record whose key is not its own identity's names two entries: never acted on.
         if !sound_record(r) {
             out.push(Done { why: Some("unsound".into()), ..base });
@@ -1549,6 +1570,7 @@ pub fn undo_cmd(target: &UndoTarget, private: bool, svc: &Services) -> Outcome<J
             let d = &mut out[*slot];
             d.record = Some(rec.id.clone());
             d.done = o == switch::Outcome::Done;
+            d.observed = incomplete_service(&*direct, rec, &o);
             d.why = match &o {
                 switch::Outcome::Done => None,
                 switch::Outcome::Refused(w) | switch::Outcome::Failed(w) => Some(why_code(w).to_string()),

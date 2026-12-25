@@ -461,11 +461,20 @@ impl Ctx {
     }
 
     /// A change whose outcome nobody told: settled against the live data (unknown stays pending).
-    fn settle(&self, r: &mut Record) {
-        if let Some((status, note)) = journal::settle(r, switch::read(&*self.pc, r.location, &r.ident)) {
+    fn settle(&self, r: &mut Record) -> Option<Data> {
+        let live = switch::read(&*self.pc, r.location, &r.ident);
+        if let Some((status, note)) = journal::settle(r, live.clone()) {
             r.status = status;
             r.settled = Some(note.replace("at start", "after the helper ended"));
         }
+        // A helper can stop between the start type and delayed-start writes.
+        if let Ok((data @ Data::ServiceStart { .. }, true)) = live
+            && data != r.old && data != r.new
+        {
+            r.status = Status::Failed(format!("the service change was incomplete and it is now {}", data.words()));
+            return Some(data);
+        }
+        None
     }
 
     /// After a change that was tried and failed: what is there now (None after anything else).
@@ -641,11 +650,13 @@ impl Ctx {
                         continue;
                     }
                     let out = out.map(|o| Ctx::worded(&it, o));
-                    let live = out.as_ref().and_then(|o| self.live_after(o, &it));
-                    match out {
-                        Some(o) => rec.status = Ctx::status_of(&o),
+                    let live = match out {
+                        Some(o) => {
+                            rec.status = Ctx::status_of(&o);
+                            self.live_after(&o, &it)
+                        }
                         None => self.settle(rec),
-                    }
+                    };
                     self.write(rec);
                     done.push(Done { item: it, status: Some(rec.status.clone()), live });
                 }
@@ -1933,7 +1944,14 @@ impl App {
         }
         if !not_done.is_empty() {
             let tried = done.iter().filter(|d| d.status.is_some()).count();
-            let head = if tried == 1 { "The change was not made".to_string() } else { format!("{} of {tried} changes were not made", not_done.len()) };
+            let incomplete = done.iter().any(|d| d.live.as_ref().is_some_and(|live| matches!(live, Data::ServiceStart { .. }) && *live != d.item.req.old));
+            let head = if incomplete {
+                "The service change did not finish".to_string()
+            } else if tried == 1 {
+                "The change was not made".to_string()
+            } else {
+                format!("{} of {tried} changes were not made", not_done.len())
+            };
             self.toast(&format!("{head}: {}", not_done.join("; ")), ToastKind::Error, None);
         }
         if self.st.borrow().read_only || self.journal_store.unwritten() > 0 {
