@@ -196,15 +196,23 @@ pub fn passes(e: &Entry, f: &Facts, filters: &Filters, now: i64) -> bool {
 }
 
 /// The rank: group, Microsoft last, the name folded, the key. Made once per entry.
-fn rank(e: &Entry, f: &Facts) -> (usize, bool, String, String) {
-    (Group::of(e.location).index(), microsoft(f), e.name.to_lowercase(), e.key.clone())
+fn rank<'a>(e: &'a Entry, f: &Facts) -> (usize, bool, std::borrow::Cow<'a, str>, &'a str) {
+    use std::borrow::Cow;
+    let name = if e.name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        Cow::Borrowed(e.name.as_str())
+    } else {
+        Cow::Owned(e.name.to_lowercase())
+    };
+    (Group::of(e.location).index(), microsoft(f), name, &e.key)
 }
 
 /// The order of `entries`: indices sorted by rank (a total order).
 pub fn order(entries: &[Entry], facts: &[Facts]) -> Vec<usize> {
-    let mut ranked: Vec<((usize, bool, String, String), usize)> = entries.iter().zip(facts).enumerate().map(|(i, (e, f))| (rank(e, f), i)).collect();
-    ranked.sort_unstable();
-    ranked.into_iter().map(|(_, i)| i).collect()
+    // Move indices, not names, on every comparison. Preserve input order for exact ties.
+    let keys: Vec<_> = entries.iter().zip(facts).map(|(e, f)| rank(e, f)).collect();
+    let mut indices: Vec<_> = (0..keys.len()).collect();
+    indices.sort_unstable_by(|&a, &b| keys[a].cmp(&keys[b]).then(a.cmp(&b)));
+    indices
 }
 
 /// The rows: per group its head, its entries not from Microsoft, then Microsoft's (folded into
