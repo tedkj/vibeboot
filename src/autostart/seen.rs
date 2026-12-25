@@ -239,12 +239,16 @@ impl Seen {
             t.into_iter().map(|t| own(t, account)).collect()
         };
         let (answered, in_part) = (tags(answered), tags(in_part));
-        let found: Vec<String> = found.iter().map(|k| own(k, account)).collect();
+        let stored: Vec<String> = found.iter().map(|k| own(k, account)).collect();
         let p = self.pcs.entry(pc.to_string()).or_default();
         p.claim(account);
         let before = (p.last_look > 0).then_some(p.last_look);
         // Judged by the reads before this look: an entry that was gone and is back.
-        let back: BTreeSet<&String> = found.iter().filter(|k| p.entries.get(*k).is_some_and(|v| !p.there(k, v.1))).collect();
+        // Borrow the original keys here so the account-specific ones can move into entries.
+        let back: BTreeSet<&String> = found.iter().zip(&stored)
+            .filter(|&(_, k)| p.entries.get(k).is_some_and(|v| !p.there(k, v.1)))
+            .map(|(key, _)| key)
+            .collect();
         for l in &answered {
             // A location an older file says was read, with no time: at the latest the last look.
             let was = if p.answered.iter().any(|a| a == l) { before.unwrap_or(now) } else { now };
@@ -260,21 +264,26 @@ impl Seen {
         tags.extend(answered.iter().cloned());
         p.answered = tags.into_iter().collect();
         let task = format!("{}@", Location::LogonTask.tag());
-        for k in &found {
-            let e = p.entries.entry(k.clone()).or_insert((now, now));
-            // Back after being away: first seen now, not at its first life.
-            e.0 = if back.contains(k) { now } else { e.0.min(now) };
-            e.1 = e.1.max(now);
+        for (key, mut k) in found.iter().zip(stored) {
             if !every_task && k.starts_with(&task) {
                 p.in_view.insert(k.clone());
             }
+            // Do not keep any spare capacity from formatting an account's key.
+            k.shrink_to_fit();
+            let e = p.entries.entry(k).or_insert((now, now));
+            // Back after being away: first seen now, not at its first life.
+            e.0 = if back.contains(key) { now } else { e.0.min(now) };
+            e.1 = e.1.max(now);
         }
         if p.entries.len() > MAX_ENTRIES {
-            let mut by_last: Vec<(i64, String)> = p.entries.iter().map(|(k, v)| (v.1, k.clone())).collect();
-            by_last.sort();
-            for (_, k) in by_last.into_iter().take(p.entries.len() - MAX_ENTRIES) {
-                p.entries.remove(&k);
-            }
+            // Only the first entry to keep matters. Break ties by the stored key as before,
+            // borrowing all but that one key while finding the cutoff.
+            let mut by_last: Vec<_> = p.entries.iter().map(|(k, v)| (v.1, k)).collect();
+            let excess = by_last.len() - MAX_ENTRIES;
+            let (time, key) = *by_last.select_nth_unstable(excess).1;
+            let cutoff = key.clone();
+            drop(by_last);
+            p.entries.retain(|k, v| (v.1, k) >= (time, &cutoff));
         }
         let entries = &p.entries;
         p.in_view.retain(|k| entries.contains_key(k));
