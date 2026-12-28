@@ -1,6 +1,6 @@
 # VibeBoot
 
-Everything that starts with this PC, from every hiding place, with who signed each and an undo
+What starts with this PC, in one list, with who signed each and an undo
 for every change.
 
 Task Manager's Startup tab misses scheduled tasks and services; the expert tools show everything
@@ -22,7 +22,7 @@ Slint interface, with no browser engine inside.
   task is switched off with its Enabled flag; an automatic service is set to Manual (not
   Disabled, so something that needs it can still start it). Drivers and entries set by a policy
   are shown, not switched.
-- **Microsoft-signed services stay as they are.** Their switch is refused, so you can't cut a
+- **Microsoft's own services and tasks stay as they are.** Their switch is refused, so you can't cut a
   piece of Windows off by accident.
 - **Admin only when needed.** The app never runs as administrator. A full scan (the tasks hidden
   from your account) or a change to something PC-wide asks Windows once, and a short helper does
